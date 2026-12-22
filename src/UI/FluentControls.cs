@@ -77,15 +77,34 @@ public sealed class FluentPopup : Popup
 public static class FluentSurface
 {
     private static readonly List<Popup> _openList = new();
-    private static int _open => _openList.Count;
-    /// <summary>いずれかのメニュー/一覧が開いているか（開いている間はタスクバーのボタンを作り直さない）。</summary>
+    private static volatile bool _hasOpen;
+    private static System.Windows.Threading.DispatcherTimer? _prune;
+
+    /// <summary>いずれかのメニュー/一覧が開いているか（開いている間はタスクバーのボタンを作り直さない）。UI スレッドで使う。</summary>
     public static bool AnyOpen
     {
         get
         {
             _openList.RemoveAll(p => !p.IsOpen); // 持ち主のウィンドウごと閉じられて Closed が来なかったものを掃除する
-            return _open > 0;
+            Track();
+            return _openList.Count > 0;
         }
+    }
+
+    /// <summary><see cref="AnyOpen"/> の控え。入力フックのスレッドから読む（画面の部品に触らずに済むように）。</summary>
+    public static bool HasOpenForInput => _hasOpen;
+
+    /// <summary>控えを更新する。開いている間は、閉じた通知が来なくても控えが残らないように、0.5 秒ごとに掃除する。</summary>
+    private static void Track()
+    {
+        _hasOpen = _openList.Count > 0;
+        if (_hasOpen)
+        {
+            _prune ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(500), System.Windows.Threading.DispatcherPriority.Normal,
+                (_, _) => { _ = AnyOpen; }, System.Windows.Threading.Dispatcher.CurrentDispatcher);
+            if (!_prune.IsEnabled) _prune.Start();
+        }
+        else _prune?.Stop();
     }
 
     /// <summary>
@@ -123,6 +142,7 @@ public static class FluentSurface
         popup.Opened += (_, _) =>
         {
             _openList.Add(popup);
+            Track();
             FollowBlur(popup, state);
             if (!state.Hooked && popup.Child != null && PresentationSource.FromVisual(popup.Child) is HwndSource src)
             {
@@ -133,6 +153,7 @@ public static class FluentSurface
         popup.Closed += (_, _) =>
         {
             _openList.Remove(popup);
+            Track();
             if (state.Follow != null) CompositionTarget.Rendering -= state.Follow;
             state.Follow = null;
         };
@@ -148,7 +169,7 @@ public static class FluentSurface
     /// </summary>
     public static void CloseIfOutside(Win32.POINT pt)
     {
-        if (_openList.Count == 0) return;
+        if (!AnyOpen) return;
         Win32.GetWindowThreadProcessId(WindowFromPoint(pt), out var pid);
         if (pid == (uint)Environment.ProcessId) return;
         foreach (var p in _openList.ToArray()) p.IsOpen = false;
@@ -157,7 +178,7 @@ public static class FluentSurface
     /// <summary>Esc で一番手前（最後に開いた）のメニューを閉じる。</summary>
     public static void CloseTopmost()
     {
-        if (_openList.Count > 0) _openList[^1].IsOpen = false;
+        if (AnyOpen) _openList[^1].IsOpen = false;
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Popup, LookState> _looks = new();
@@ -293,8 +314,17 @@ public static class FluentSurface
             SetSlideOut(popup, v ? Popup.HorizontalOffsetProperty : Popup.VerticalOffsetProperty,
                 edge is TaskbarEdge.Bottom or TaskbarEdge.Right ? distance : -distance);
         }
+        // 開く瞬間（Opened より前）の最初の 1 フレームが元の位置・不透明のまま映ってちらつくのを防ぐ
+        if (Anim.SystemEnabled && !Anim.LightMode && popup.Child is UIElement preChild)
+            preChild.Opacity = 0;
         popup.Opened += (_, _) =>
         {
+            var child = popup.Child as UIElement;
+            if (!Anim.SystemEnabled || Anim.LightMode)
+            {
+                if (child != null) child.Opacity = 1;
+                return;
+            }
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             // 横のバーなら縦に、縦のバーなら横にずらしてから、本来の位置へ
             bool vertical = edge is TaskbarEdge.Left or TaskbarEdge.Right;
@@ -302,9 +332,8 @@ public static class FluentSurface
             double baseOffset = vertical ? popup.HorizontalOffset : popup.VerticalOffset;
             // 画面の端の側から出てくる: 下のバーなら下から（+）、上なら上から（-）、左なら左から（-）、右なら右から（+）
             double from = edge is TaskbarEdge.Bottom or TaskbarEdge.Right ? distance : -distance;
-            // 中身が重い（天気など）と、開いた直後の最初の描画に時間がかかり、その間にアニメーションが進んでカクつく。
+            // 中身が重い（カレンダー・天気など）と、開いた直後の最初の描画に時間がかかり、その間にアニメーションが進んでカクつく。
             // そこで、始まりの位置・透明で止めておき、最初の描画が終わってから動かし始める
-            var child = popup.Child as UIElement;
             popup.SetValue(prop, baseOffset + from);
             if (child != null) child.Opacity = 0;
             popup.Dispatcher.BeginInvoke(() =>
@@ -364,6 +393,11 @@ public sealed class FluentComboBox : Border
     private string _value;
     private bool _pressed;
     private Popup? _popup;
+
+    /// <summary>今選んでいる項目の表示名。</summary>
+    internal string SelectedLabel => LabelOf(_value);
+
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new ComboBoxAutomationPeer(this);
 
     /// <summary>一覧の各項目をそのフォントで表示する（フォントの選択用）。null ならふつうのフォント。</summary>
     public Func<string, FontFamily?>? ItemFont { get; init; }
@@ -447,9 +481,9 @@ public sealed class FluentComboBox : Border
 
     /// <summary>押下中は山形アイコンを少し下げる（WinUI と同じ演出）。</summary>
     private void Press(bool down) =>
-        _chevronShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(down ? 2 : 0, TimeSpan.FromMilliseconds(80)));
+        _chevronShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(down ? 2 : 0, Anim.Fixed(80)));
 
-    private void Open()
+    internal void Open()
     {
         if (_popup?.IsOpen == true) { _popup.IsOpen = false; return; }
         var t = Theme.Current;
@@ -533,6 +567,14 @@ public sealed class FluentSlider : Grid
     public event Action<double>? ValueCommitted;
 
     public double Value => _value;
+    internal double Minimum => _min;
+    internal double Maximum => _max;
+    internal double Step => _step;
+
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new SliderAutomationPeer(this);
+
+    /// <summary>値を変えて確定する（読み上げ側からの操作）。</summary>
+    internal void Commit(double value) { Set(value); ValueCommitted?.Invoke(_value); }
 
     public FluentSlider(double min, double max, double value, double width = 220, double step = 1)
     {

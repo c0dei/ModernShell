@@ -51,20 +51,31 @@ internal static class Input
 }
 
 /// <summary>
-/// 低レベルキーボード/マウスフック。
+/// 低レベルキーボード/マウスフックと、緊急終了のホットキー。
 /// WH_*_LL はグローバルでも DLL 注入を伴わない（自プロセスのメッセージループで呼ばれる）ため explorer を不安定にしない。
 /// コールバックは LowLevelHooksTimeout (~300ms〜1s) 以内に返す必要があり、超えると OS に黙って外される。
-/// そのため重い処理はすべて Dispatcher.BeginInvoke で後回しにする。
+/// フックは入力専用のスレッドに置く。画面（UI スレッド）の処理が重いときや固まったときに、PC 全体のキー・マウスが
+/// 引っかかったり、フックが外されたり、緊急終了が効かなくなったりしないように。
+/// そのため、コールバックでは判定だけをして、処理はすべて UI スレッドの Dispatcher.BeginInvoke で後回しにする。
+/// <see cref="IsMenuOpen"/> などの判定用の関数は入力スレッドから呼ばれるので、画面の部品には触らないこと。
 /// </summary>
 public sealed class InputHooks : IDisposable
 {
     private readonly Dispatcher _dispatcher;
     private readonly Win32.LowLevelProc _kbProc, _msProc;
     private IntPtr _kbHook, _msHook;
+    private Thread? _thread;
+    private uint _threadId;
 
+    // 以下の状態は入力スレッドだけが読み書きする
     private bool _winDown;
     private bool _comboUsed;
     private bool _swallowStartUp;
+    /// <summary>Win + 数字キーとして受け取った数字キー（離したときも、前面のアプリに渡さない）。ビット = 何番目のボタンか。</summary>
+    private int _swallowedDigits;
+
+    private const int HotkeyEmergencyId = 0x4D53;
+    private const uint MsgReinstall = 0x8000 + 1 /*WM_APP+1*/, MsgQuit = 0x8000 + 2, WM_HOTKEY = 0x0312;
 
     /// <summary>Win キー単押し、または純正スタートボタンのクリック時に発火（UI スレッドで実行）。</summary>
     public event Action? StartRequested;
@@ -101,6 +112,15 @@ public sealed class InputHooks : IDisposable
     /// <summary>ここが true の間だけ Win キーを横取りする。</summary>
     public Func<bool> InterceptWinKey { get; set; } = () => true;
 
+    /// <summary>ここが true の間だけ Win + 数字キーを受け取る（ModernShell のタスクバーを出している間）。</summary>
+    public Func<bool> InterceptNumberKeys { get; set; } = () => false;
+
+    /// <summary>Win + 数字キーが押された（左から何番目か 0〜9 と、すること）。UI スレッドで実行。</summary>
+    public event Action<int, WinNumberAction>? WinNumberPressed;
+
+    /// <summary>緊急終了のホットキー（Ctrl+Alt+Shift+F12）。入力スレッドで呼ぶ（UI スレッドが固まっていても届くように）。</summary>
+    public event Action? EmergencyHotkey;
+
     /// <summary>純正スタートボタンの矩形（物理ピクセル）。null なら横取りしない。別スレッドから更新される。</summary>
     public Win32.RECT? NativeStartButtonRect
     {
@@ -115,6 +135,7 @@ public sealed class InputHooks : IDisposable
 
     private uint _lastImeKeyDown;
 
+    /// <param name="dispatcher">イベントを受け取る UI スレッド。</param>
     public InputHooks(Dispatcher dispatcher)
     {
         _dispatcher = dispatcher;
@@ -122,23 +143,106 @@ public sealed class InputHooks : IDisposable
         _msProc = MouseProc;
     }
 
+    /// <summary>入力スレッドを起こして、フックと緊急ホットキーを登録する。イベントと判定の関数を設定したあとに呼ぶ。</summary>
     public void Install()
+    {
+        if (_thread != null) return;
+        var ready = new ManualResetEventSlim();
+        _thread = new Thread(() => Run(ready)) { IsBackground = true, Name = "InputHooks", Priority = ThreadPriority.Highest };
+        _thread.Start();
+        if (!ready.Wait(5000)) Log.Warn("input hook thread did not start in time");
+    }
+
+    /// <summary>OS にフックを外された場合に備えて付け直す（スリープ復帰・ロック解除のあと）。どのスレッドから呼んでもよい。</summary>
+    public void Reinstall()
+    {
+        if (_threadId != 0) PostThreadMessage(_threadId, MsgReinstall, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>入力スレッド本体: フックとホットキーを登録して、終わりを知らされるまでメッセージを回す。</summary>
+    private void Run(ManualResetEventSlim ready)
+    {
+        try
+        {
+            // 先にメッセージ キューを作っておく（作る前に送ったメッセージは届かないため）
+            PeekMessage(out _, IntPtr.Zero, 0x0400, 0x0400, 0 /*PM_NOREMOVE*/);
+            _threadId = Win32.GetCurrentThreadId();
+            InstallHooks();
+            // ウィンドウを指定しない登録: WM_HOTKEY はこのスレッドのメッセージとして届く
+            if (!RegisterHotKey(IntPtr.Zero, HotkeyEmergencyId, 0x0001 | 0x0002 | 0x0004 | 0x4000 /*ALT|CTRL|SHIFT|NOREPEAT*/, 0x7B /*F12*/))
+                Log.Warn($"emergency hotkey registration failed: err={Marshal.GetLastWin32Error()}");
+            ready.Set();
+
+            while (GetMessage(out var m, IntPtr.Zero, 0, 0) > 0)
+            {
+                try
+                {
+                    bool mine = m.hwnd == IntPtr.Zero;
+                    if (mine && m.message == MsgQuit) break;
+                    if (mine && m.message == MsgReinstall) { Uninstall(); InstallHooks(); }
+                    else if (mine && m.message == WM_HOTKEY && (int)m.wParam == HotkeyEmergencyId) EmergencyHotkey?.Invoke();
+                    else DispatchMessage(ref m);
+                }
+                catch (Exception ex) { Log.Error("input thread message", ex); }
+            }
+        }
+        catch (Exception ex) { Log.Error("input thread", ex); }
+        finally
+        {
+            Uninstall();
+            UnregisterHotKey(IntPtr.Zero, HotkeyEmergencyId);
+            ready.Set();
+        }
+    }
+
+    private void InstallHooks()
     {
         var hMod = Win32.GetModuleHandle(null);
         _kbHook = Win32.SetWindowsHookEx(Win32.WH_KEYBOARD_LL, _kbProc, hMod, 0);
         _msHook = Win32.SetWindowsHookEx(Win32.WH_MOUSE_LL, _msProc, hMod, 0);
         if (_kbHook == IntPtr.Zero || _msHook == IntPtr.Zero)
-            Log.Info($"hook install failed: err={Marshal.GetLastWin32Error()}");
-    }
-
-    /// <summary>OS にフックを外された場合に備えて定期的に付け直す。</summary>
-    public void Reinstall()
-    {
-        Uninstall();
-        Install();
+            Log.Warn($"hook install failed: err={Marshal.GetLastWin32Error()}");
     }
 
     private IntPtr KeyboardProc(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        // コールバックの例外は呼び出し元（OS）へ抜けるとプロセスごと落ちるので、ここで止めて入力はそのまま通す
+        try { return HandleKey(nCode, wParam, lParam); }
+        catch (Exception ex) { Log.Error("keyboard hook", ex); return Win32.CallNextHookEx(_kbHook, nCode, wParam, lParam); }
+    }
+
+    private IntPtr MouseProc(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        try { return HandleMouse(nCode, wParam, lParam); }
+        catch (Exception ex) { Log.Error("mouse hook", ex); return Win32.CallNextHookEx(_msHook, nCode, wParam, lParam); }
+    }
+
+    private static bool KeyHeld(int vk) => (Win32.GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>Win + 数字キーなら受け取って true（前面のアプリや Windows には渡さない）。</summary>
+    private bool HandleWinNumber(uint vk, bool down, bool up)
+    {
+        if (WinNumber.IndexOf(vk) is not { } index) return false;
+        int bit = 1 << index;
+        if (up)
+        {
+            if ((_swallowedDigits & bit) == 0) return false;
+            _swallowedDigits &= ~bit;
+            return true;
+        }
+        if (!down) return false;
+        if (!KeyHeld((int)Win32.VK_LWIN) && !KeyHeld((int)Win32.VK_RWIN)) { _swallowedDigits &= ~bit; return false; }
+        if ((_swallowedDigits & bit) != 0) return true; // 押しっぱなしの繰り返しは 1 回と数える
+        if (!InterceptNumberKeys() || WinNumber.Classify(KeyHeld(0x11 /*Ctrl*/), KeyHeld(0x10 /*Shift*/), KeyHeld(0x12 /*Alt*/)) is not { } action) return false;
+        _swallowedDigits |= bit;
+        _comboUsed = true;
+        // 数字キーを Windows に渡さないので、そのままだと Win キー単押し（スタートが開く）に見える。ダミーキーを挟んで防ぐ
+        Input.Send((Win32.VK_MASK, false), (Win32.VK_MASK, true));
+        _dispatcher.BeginInvoke(() => WinNumberPressed?.Invoke(index, action));
+        return true;
+    }
+
+    private IntPtr HandleKey(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode < 0) return Win32.CallNextHookEx(_kbHook, nCode, wParam, lParam);
         var k = Marshal.PtrToStructure<Win32.KBDLLHOOKSTRUCT>(lParam);
@@ -147,8 +251,9 @@ public sealed class InputHooks : IDisposable
         int msg = (int)wParam;
         bool down = msg is Win32.WM_KEYDOWN or Win32.WM_SYSKEYDOWN;
         bool up = msg is Win32.WM_KEYUP or Win32.WM_SYSKEYUP;
+        if (HandleWinNumber(k.vkCode, down, up)) return (IntPtr)1;
         if (down && k.vkCode == 0x20 && WinSpacePressed != null
-            && ((Win32.GetAsyncKeyState((int)Win32.VK_LWIN) | Win32.GetAsyncKeyState((int)Win32.VK_RWIN)) & 0x8000) != 0)
+            && (KeyHeld((int)Win32.VK_LWIN) || KeyHeld((int)Win32.VK_RWIN)))
             _dispatcher.BeginInvoke(() => WinSpacePressed?.Invoke());
         if (up && ImeKeyReleased != null && IsImeKey(k.vkCode)) _dispatcher.BeginInvoke(() => ImeKeyReleased?.Invoke());
         // 半角/全角（0xF3/0xF4）・漢字（Alt+` など 0x19）・IME オン（0x16）・IME オフ（0x1A）。押し下げのたびに 1 回（押しっぱなしの繰り返しは除く）
@@ -167,16 +272,17 @@ public sealed class InputHooks : IDisposable
         }
         bool isWin = k.vkCode is Win32.VK_LWIN or Win32.VK_RWIN;
 
-        if (isWin && InterceptWinKey())
+        if (isWin)
         {
             if (down)
             {
-                if (!_winDown) { _winDown = true; _comboUsed = false; }
+                if (!_winDown && InterceptWinKey()) { _winDown = true; _comboUsed = false; }
             }
             else if (up && _winDown)
             {
                 _winDown = false;
-                if (!_comboUsed)
+                // 押してから離すまでの間に横取りしないことになった（画面が固まったなど）ときは、そのまま通す
+                if (!_comboUsed && InterceptWinKey())
                 {
                     // Win の UP を握りつぶし、「マスク用ダミーキー → Win UP」を自分で送る。
                     // OS 側から見ると Win+(ダミー) の組み合わせになり、純正スタートは開かない。
@@ -194,7 +300,7 @@ public sealed class InputHooks : IDisposable
         return Win32.CallNextHookEx(_kbHook, nCode, wParam, lParam);
     }
 
-    private IntPtr MouseProc(int nCode, IntPtr wParam, IntPtr lParam)
+    private IntPtr HandleMouse(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode >= 0)
         {
@@ -206,22 +312,19 @@ public sealed class InputHooks : IDisposable
                 _dispatcher.BeginInvoke(() => MenuMouseDown?.Invoke(pt));
             }
 
-            if (msg is Win32.WM_LBUTTONDOWN or Win32.WM_LBUTTONUP && _startRect?.Value is { } r && InterceptStartButton())
+            if (msg == Win32.WM_LBUTTONUP && _swallowStartUp)
+            {
+                _swallowStartUp = false;
+                return (IntPtr)1;
+            }
+            if (msg == Win32.WM_LBUTTONDOWN && _startRect?.Value is { } r && InterceptStartButton())
             {
                 var m = Marshal.PtrToStructure<Win32.MSLLHOOKSTRUCT>(lParam);
-                if (m.dwExtraInfo != Input.Tag)
+                if (m.dwExtraInfo != Input.Tag && r.Contains(m.pt))
                 {
-                    if (msg == Win32.WM_LBUTTONDOWN && r.Contains(m.pt))
-                    {
-                        _swallowStartUp = true;
-                        _dispatcher.BeginInvoke(() => StartRequested?.Invoke());
-                        return (IntPtr)1;
-                    }
-                    if (msg == Win32.WM_LBUTTONUP && _swallowStartUp)
-                    {
-                        _swallowStartUp = false;
-                        return (IntPtr)1;
-                    }
+                    _swallowStartUp = true;
+                    _dispatcher.BeginInvoke(() => StartRequested?.Invoke());
+                    return (IntPtr)1;
                 }
             }
         }
@@ -234,5 +337,29 @@ public sealed class InputHooks : IDisposable
         if (_msHook != IntPtr.Zero) { Win32.UnhookWindowsHookEx(_msHook); _msHook = IntPtr.Zero; }
     }
 
-    public void Dispose() => Uninstall();
+    public void Dispose()
+    {
+        if (_thread == null) return;
+        if (_threadId != 0) PostThreadMessage(_threadId, MsgQuit, IntPtr.Zero, IntPtr.Zero);
+        _thread.Join(2000);
+        _thread = null;
+        _threadId = 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam, lParam;
+        public uint time;
+        public int x, y;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetMessageW")] private static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll", EntryPoint = "PeekMessageW")] private static extern bool PeekMessage(out MSG msg, IntPtr hwnd, uint min, uint max, uint remove);
+    [DllImport("user32.dll", EntryPoint = "DispatchMessageW")] private static extern IntPtr DispatchMessage(ref MSG msg);
+    [DllImport("user32.dll", EntryPoint = "PostThreadMessageW")] private static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 }

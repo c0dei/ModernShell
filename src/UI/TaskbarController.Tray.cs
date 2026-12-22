@@ -85,8 +85,11 @@ public sealed partial class TaskbarController
         _trayTailEl = barWidgets; // ここより右へ落とすと「バーの右端」
 
         MeasureClock();
-        _time = UiKit.Label("", 12);
-        _date = UiKit.Label("", 12);
+        _time = UiKit.Label("", 12, weight: FontWeights.SemiBold);
+        _date = UiKit.Label("", 11);
+        _date.Opacity = 0.78;
+        System.Windows.Documents.Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
+        System.Windows.Documents.Typography.SetNumeralAlignment(_date, FontNumeralAlignment.Tabular);
         var clockAlign = Vertical ? HorizontalAlignment.Center : _settings.ClockAlign switch { ClockAlign.Left => HorizontalAlignment.Left, ClockAlign.Center => HorizontalAlignment.Center, _ => HorizontalAlignment.Right };
         _time.HorizontalAlignment = _date.HorizontalAlignment = clockAlign;
         _time.TextAlignment = _date.TextAlignment = clockAlign switch { HorizontalAlignment.Left => TextAlignment.Left, HorizontalAlignment.Center => TextAlignment.Center, _ => TextAlignment.Right };
@@ -355,14 +358,14 @@ public sealed partial class TaskbarController
         }
         _trayIcons.Children.Insert(child, gap);
         gap.BeginAnimation(Vertical ? FrameworkElement.HeightProperty : FrameworkElement.WidthProperty,
-            new DoubleAnimation(0, pitch - 2, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            new DoubleAnimation(0, pitch - 2, ModernShell.Core.Anim.Fixed(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         _dropGap = gap;
     }
 
     private void CollapseGap(Border? gap)
     {
         if (gap == null || _trayIcons == null) return;
-        var a = new DoubleAnimation(Vertical ? gap.ActualHeight : gap.ActualWidth, 0, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        var a = new DoubleAnimation(Vertical ? gap.ActualHeight : gap.ActualWidth, 0, ModernShell.Core.Anim.Fixed(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
         a.Completed += (_, _) => _trayIcons?.Children.Remove(gap);
         gap.BeginAnimation(Vertical ? FrameworkElement.HeightProperty : FrameworkElement.WidthProperty, a);
     }

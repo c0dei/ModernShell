@@ -23,6 +23,8 @@ public sealed class BarSurface : Window
     public event Action? ContentSizeChanged;
 
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
+    /// <summary>影のためにウィンドウ内側に確保した余白 (DIP)。</summary>
+    public double Inset => _painted?.Inset ?? 0;
 
     /// <summary>
     /// 背景・角丸・枠線はすべて自分で描く（透過ウィンドウ）。Windows の背景効果は GPU が無いと描かれないため使わない。
@@ -51,8 +53,10 @@ public sealed class BarSurface : Window
         if (placement != Anchor.Fill)
         {
             // 島は中身の長さに合わせて伸縮（Mac のドックのようにアプリ数で長さが変わる）。横なら幅、縦なら高さ
-            if (vertical) { SizeToContent = SizeToContent.Height; Width = thicknessDip; }
-            else { SizeToContent = SizeToContent.Width; Height = thicknessDip; }
+            // 周囲に影の余白（ShadowPad * 2）を含めてサイズを確保する
+            double pad2 = SurfacePaint.ShadowPad * 2;
+            if (vertical) { SizeToContent = SizeToContent.Height; Width = thicknessDip + pad2; }
+            else { SizeToContent = SizeToContent.Width; Height = thicknessDip + pad2; }
         }
 
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
@@ -65,7 +69,9 @@ public sealed class BarSurface : Window
         Win32.SetWindowLongPtr(hwnd, -8 /*GWLP_HWNDPARENT*/, IntPtr.Zero);
         int excluded = 1;
         Win32.DwmSetWindowAttribute(hwnd, 12 /*DWMWA_EXCLUDED_FROM_PEEK*/, ref excluded, sizeof(int));
-        HwndSource.FromHwnd(hwnd)!.AddHook(WndProc);
+        var src = HwndSource.FromHwnd(hwnd)!;
+        src.AddHook(WndProc);
+        if (placement != Anchor.Fill) SurfacePaint.PassShadowClicks(src);
 
         SizeChanged += (_, _) => { ContentSizeChanged?.Invoke(); PlaceBlur(); };
         ContentRendered += (_, _) => Log.Timing($"taskbar surface first drawn ({placement})");
@@ -106,8 +112,8 @@ public sealed class BarSurface : Window
         var corner = flush ? new CornerRadius(0) : pill ? new CornerRadius(Math.Max(1, _thickness / 2)) : new CornerRadius(Math.Max(0, _settings.CornerRadius));
         var tint = SurfacePaint.TaskbarTintColor(_settings);
         // 画面の端に密着した帯は枠線を描かない（枠線は半透明で、その下には背景が敷かれないため、画面の端に細い線として後ろのウィンドウが透けて見える）。
-        // 作業領域側の区切り線は TaskbarController が別に引く
-        _painted = SurfacePaint.Wrap(content, _settings.TaskbarBackground, _settings.TaskbarOpacity, corner, border: !flush, tintColor: tint);
+        // 作業領域側の区切り線は TaskbarController が別に引く。アイランド型は浮遊感を出すため影を付ける
+        _painted = SurfacePaint.Wrap(content, _settings.TaskbarBackground, _settings.TaskbarOpacity, corner, border: !flush, shadow: Placement != Anchor.Fill, tintColor: tint);
         Content = _painted.Root;
         PlaceBlur();
     }

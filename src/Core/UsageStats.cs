@@ -20,6 +20,7 @@ public static class UsageStats
 
     private static readonly object Gate = new();
     private static Dictionary<string, Entry>? _data;
+    private static bool _readOnly;
     private static string PathName => Path.Combine(Settings.Directory, "usage.json");
 
     private static Dictionary<string, Entry> Data
@@ -33,7 +34,11 @@ public static class UsageStats
                     _data = JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(PathName), Options)
                         ?? new(StringComparer.OrdinalIgnoreCase);
             }
-            catch (Exception ex) { Log.Error("usage load", ex); }
+            catch (Exception ex)
+            {
+                Log.Error("usage load", ex);
+                _readOnly = !AtomicFile.Preserve(PathName); // 読めないファイルは残してから、作り直す
+            }
             _data = new Dictionary<string, Entry>(_data ?? new(), StringComparer.OrdinalIgnoreCase);
             return _data;
         }
@@ -61,8 +66,8 @@ public static class UsageStats
     {
         try
         {
-            Directory.CreateDirectory(Settings.Directory);
-            File.WriteAllText(PathName, JsonSerializer.Serialize(Data, Options));
+            var json = JsonSerializer.Serialize(Data, Options);
+            if (!_readOnly) AtomicFile.WriteAllText(PathName, json);
         }
         catch (Exception ex) { Log.Error("usage save", ex); }
     }

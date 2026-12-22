@@ -41,8 +41,7 @@ public static class Program
     /// <summary>このプロセスで一度でも ManagedShell を起動したか（同じプロセスでは 2 回目の起動ができない）。</summary>
     private static bool _shellStartedOnce;
     private static bool _openSettingsOnStart, _forceSafe, _forceNormal;
-
-    private const int HotkeyEmergencyId = 0x4D53;
+    private static DispatcherTimer? _updateTimer;
 
     [STAThread]
     public static int Main(string[] args)
@@ -135,23 +134,22 @@ public static class Program
         _themeKey = ThemeKey();
 
         _catalog = new AppCatalog();
-        _hooks = new InputHooks(app.Dispatcher)
-        {
-            InterceptWinKey = () => _settings.ReplaceStartMenu,
-            InterceptStartButton = () => _settings.ReplaceStartMenu,
-        };
+        _hooks = new InputHooks(app.Dispatcher);
 
         Log.Timing("before start menu");
         CreateStartMenu();
         Log.Timing("start menu created");
-        // 緊急用ホットキー: Ctrl+Alt+Shift+F12 で純正タスクバーに戻して終了
-        _hotkeyRegistered = RegisterHotKey(_start.Handle, HotkeyEmergencyId, 0x0001 | 0x0002 | 0x0004 | 0x4000 /*ALT|CTRL|SHIFT|NOREPEAT*/, 0x7B /*F12*/);
-        if (!_hotkeyRegistered)
-            Log.Info("emergency hotkey registration failed");
 
+        // 以下の判定は入力スレッドから呼ばれる。画面の処理が固まっている間は、横取りせずに通す
+        _hooks.InterceptWinKey = () => _settings.ReplaceStartMenu && !StallDetector.UiStalled;
+        _hooks.InterceptStartButton = () => _settings.ReplaceStartMenu && !StallDetector.UiStalled;
+        _hooks.InterceptNumberKeys = () => _taskbar != null && !StallDetector.UiStalled;
+        _hooks.WinNumberPressed += (index, action) => _taskbar?.ActivateNumber(index, action);
+        // 緊急用ホットキー: Ctrl+Alt+Shift+F12 で純正タスクバーに戻して終了
+        _hooks.EmergencyHotkey += () => EmergencyExit(app);
         _hooks.StartRequested += () => _start.Toggle();
         // メニューを Esc / 他の場所のクリックで閉じる（タスクバーはアクティブにならないので全体の入力を見て判断する）
-        _hooks.IsMenuOpen = () => FluentSurface.AnyOpen;
+        _hooks.IsMenuOpen = () => FluentSurface.HasOpenForInput && !StallDetector.UiStalled;
         _hooks.MenuMouseDown += FluentSurface.CloseIfOutside;
         _hooks.MenuEscape += FluentSurface.CloseTopmost;
         _hooks.ImeKeyReleased += () => _taskbar?.ImeMayHaveChanged();
@@ -176,7 +174,13 @@ public static class Program
         StallDetector.Phase = "start: system events";
         SystemEvents.UserPreferenceChanged += (_, e) =>
         {
-            if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)
+            if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle or UserPreferenceCategory.Accessibility)
+                app.Dispatcher.BeginInvoke(() => Theme.Apply(_settings));
+        };
+        // ハイ コントラストとアニメーション効果の切り替え（WPF が値を読み直したあとに届く）
+        SystemParameters.StaticPropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation))
                 app.Dispatcher.BeginInvoke(() => Theme.Apply(_settings));
         };
         // スリープ復帰・ロック解除後は低レベルフックが外れていることがあるので付け直す
@@ -188,8 +192,83 @@ public static class Program
 
         StallDetector.Phase = "start: ModernShell tray icon";
         CreateTrayIcon();
+        ShowStartupNotices();
+        StartUpdateChecks(app);
         StallDetector.Phase = "start: done";
         if (_openSettingsOnStart) app.Dispatcher.BeginInvoke(ShowSettings, DispatcherPriority.ApplicationIdle);
+    }
+
+    /// <summary>起動したときに知らせること（セーフ モード・設定の復元）を、トレイの通知で出す。</summary>
+    private static void ShowStartupNotices()
+    {
+        var notices = new System.Collections.Generic.List<string>();
+        if (Settings.SaveBlocked)
+            notices.Add(L.T("設定ファイルを読めず、控えも残せないため、今回は設定を保存しません"));
+        switch (Settings.LastLoad)
+        {
+            case SettingsLoadResult.Salvaged:
+                notices.Add(L.T("設定ファイルに読めない項目があったので、その項目だけ初期値に戻しました（元のファイルは設定フォルダーに残しています）"));
+                break;
+            case SettingsLoadResult.RestoredFromBackup:
+                notices.Add(L.T("設定ファイルを読めなかったので、控えから戻しました（元のファイルは設定フォルダーに残しています）"));
+                break;
+            case SettingsLoadResult.ResetToDefaults:
+                notices.Add(L.T("設定ファイルを読めなかったので、初期設定で起動しました（元のファイルは設定フォルダーに残しています）"));
+                break;
+        }
+        if (Diagnostics.SafeMode)
+            notices.Add(L.T("セーフ モードで起動しました（起動に続けて失敗したため）。純正タスクバーのままで、設定は保存されません。右クリックの「通常モードで再起動」で戻せます"));
+        // 通知は続けて出すと前のものが消えるので、まとめて 1 つにする
+        if (notices.Count > 0) Notify(string.Join("\n", notices), Forms.ToolTipIcon.Warning);
+    }
+
+    private static void Notify(string text, Forms.ToolTipIcon icon)
+    {
+        try { _tray?.ShowBalloonTip(8000, "ModernShell", text, icon); }
+        catch (Exception ex) { Log.Error("balloon", ex); }
+    }
+
+    /// <summary>起動の 1 分後と、そのあと 1 日ごとに、新しい版があるかを確認する（設定がオンのとき）。</summary>
+    private static void StartUpdateChecks(Application app)
+    {
+        UpdateCheck.Changed += () => app.Dispatcher.BeginInvoke(OnUpdateChecked);
+        _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _updateTimer.Tick += (_, _) =>
+        {
+            _updateTimer.Interval = TimeSpan.FromDays(1);
+            if (_settings.CheckForUpdates && !Diagnostics.SafeMode) _ = UpdateCheck.CheckAsync();
+        };
+        _updateTimer.Start();
+    }
+
+    private static void OnUpdateChecked()
+    {
+        if (UpdateCheck.State != UpdateCheck.Status.Available || UpdateCheck.Available is not { } release) return;
+        if (_settings.NotifiedUpdateTag == release.Tag) return;
+        _settings.NotifiedUpdateTag = release.Tag;
+        _settings.SaveQuiet();
+        Notify(L.F("新しい版 {0} があります。設定の「バージョン情報」からダウンロード ページを開けます", release.Version), Forms.ToolTipIcon.Info);
+    }
+
+    /// <summary>
+    /// 緊急ホットキー（入力スレッドで呼ばれる）。ふつうに終了を頼み、画面の処理が固まっていて終われないときは、
+    /// 純正タスクバーを戻してから強制的に終わらせる。
+    /// </summary>
+    private static void EmergencyExit(Application app)
+    {
+        Log.Warn("emergency hotkey");
+        bool stalled = StallDetector.UiStalled;
+        app.Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(Exit));
+        new Thread(() =>
+        {
+            Thread.Sleep(stalled ? 1500 : 8000);
+            Log.Warn("emergency exit: forcing");
+            var restore = new Thread(() => { try { NativeTaskbar.Restore(); } catch (Exception ex) { Log.Error("emergency restore", ex); } }) { IsBackground = true };
+            restore.Start();
+            restore.Join(3000); // 戻せなくても、見張り役が戻す
+            using var self = Process.GetCurrentProcess();
+            self.Kill();
+        }) { IsBackground = true, Name = "EmergencyExit" }.Start();
     }
 
     /// <summary>管理者として再起動する（UAC の確認で断られたら何もしない）。</summary>
@@ -217,11 +296,7 @@ public static class Program
     /// <summary>スタートメニューを作る（描画方式の設定が変わったときは作り直す）。</summary>
     private static void CreateStartMenu()
     {
-        if (_start != null)
-        {
-            try { UnregisterHotKey(_start.Handle, HotkeyEmergencyId); } catch { }
-            _start.Close();
-        }
+        _start?.Close();
         _start = new StartMenuWindow(_settings, _catalog) { AnchorProvider = StartAnchor, RaiseTaskbar = () => _taskbar?.RaiseBars() };
         _start.OpenSettingsRequested += ShowSettings;
         _start.ExitRequested += Exit;
@@ -230,11 +305,7 @@ public static class Program
         // Windows に止められるので、受け取りを許可する
         if (Launcher.IsElevated)
             ChangeWindowMessageFilterEx(_start.Handle, Win32.RegisterWindowMessage("TaskbarCreated"), 1 /*MSGFLT_ALLOW*/, IntPtr.Zero);
-        if (_hotkeyRegistered)
-            RegisterHotKey(_start.Handle, HotkeyEmergencyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, 0x7B);
     }
-
-    private static bool _hotkeyRegistered;
 
     private static string ThemeKey() => $"{_settings.Theme}|{_settings.AccentColor}|{_settings.CornerRadius}|{_settings.UiFont}";
 
@@ -368,12 +439,6 @@ public static class Program
             Log.Info("TaskbarCreated");
             _taskbar?.Reapply();
         }
-        else if (msg == 0x0312 /*WM_HOTKEY*/ && (int)wParam == HotkeyEmergencyId)
-        {
-            Log.Info("emergency hotkey");
-            Exit();
-            handled = true;
-        }
         return IntPtr.Zero;
     }
 
@@ -385,6 +450,14 @@ public static class Program
             var menu = new Forms.ContextMenuStrip();
             menu.Items.Add(L.T("スタートを開く"), null, (_, _) => _start.ShowMenu());
             menu.Items.Add(L.T("設定"), null, (_, _) => ShowSettings());
+            // 新しい版が見つかっている間だけ出す
+            var update = new Forms.ToolStripMenuItem("", null, (_, _) => { if (UpdateCheck.Available is { } r) Launcher.Open(r.Url); }) { Visible = false };
+            menu.Items.Add(update);
+            menu.Opening += (_, _) =>
+            {
+                update.Visible = UpdateCheck.Available != null;
+                if (UpdateCheck.Available is { } r) update.Text = L.F("新しい版 {0} のダウンロード ページを開く", r.Version);
+            };
             menu.Items.Add(new Forms.ToolStripSeparator());
             if (Diagnostics.SafeMode)
                 menu.Items.Add(L.T("通常モードで再起動"), null, (_, _) => Restart(openSettings: false, " --normal"));
@@ -398,8 +471,6 @@ public static class Program
                 Visible = true,
             };
             _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) _start.Toggle(); };
-            if (Diagnostics.SafeMode)
-                _tray.ShowBalloonTip(8000, "ModernShell", L.T("セーフ モードで起動しました（起動に続けて失敗したため）。純正タスクバーのままで、設定は保存されません。右クリックの「通常モードで再起動」で戻せます"), Forms.ToolTipIcon.Warning);
         }
         catch (Exception ex) { Log.Error("tray", ex); }
     }
@@ -427,8 +498,6 @@ public static class Program
 
     private static void Exit() => Application.Current.Shutdown();
 
-    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
-    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("user32.dll")] private static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint msg, uint action, IntPtr changeInfo);
 
     /// <summary>
@@ -487,7 +556,6 @@ public static class Program
     {
         Log.Info("exit");
         Diagnostics.MarkStable(); // 正常に終了した
-        try { UnregisterHotKey(_start.Handle, HotkeyEmergencyId); } catch { }
         try { _hooks?.Dispose(); } catch { }
         try { _startButtonWatcher?.Dispose(); } catch { }
         try { _taskbar?.Dispose(); } catch { }

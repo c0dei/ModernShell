@@ -41,6 +41,8 @@ public sealed class SettingsWindow : Window
     private bool _flat;
     private bool _pickerOpen;
     private string? _builtLanguage;
+    /// <summary>左の一覧に「新しい版がある」印を出しているか。</summary>
+    private bool _badgeShown;
     private ScrollViewer? _scroll;
     public event Action? ExitRequested;
     /// <summary>設定ファイルを置き換えたあと、読み込み直すために再起動してほしいとき。</summary>
@@ -66,7 +68,19 @@ public sealed class SettingsWindow : Window
         // Theme は全体で 1 つ（static）なので、閉じたら購読を外す。外さないと閉じた設定画面が丸ごとメモリに残り続ける
         Action onTheme = () => Dispatcher.BeginInvoke(() => { if (IsLoaded) Build(); });
         Theme.Changed += onTheme;
-        Closed += (_, _) => { Theme.Changed -= onTheme; Content = null; MemoryHousekeeping.CompactLater("settings closed", 3000); }; // 3 秒待って、ウィンドウが片付いてから詰める
+        // 更新の確認の状態が変わったら、左の印とバージョン情報のページを描き直す
+        Action onUpdate = () => Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsLoaded || _query.Length > 0) return;
+            // ほかのページで入力の途中に描き直さないよう、バージョン情報を表示中か、印が変わるときだけ
+            if (_page != Page.About && _badgeShown == (UpdateCheck.Available != null)) return;
+            double offset = _scroll?.VerticalOffset ?? 0;
+            Build();
+            _scroll?.UpdateLayout();
+            _scroll?.ScrollToVerticalOffset(offset);
+        });
+        UpdateCheck.Changed += onUpdate;
+        Closed += (_, _) => { Theme.Changed -= onTheme; UpdateCheck.Changed -= onUpdate; Content = null; MemoryHousekeeping.CompactLater("settings closed", 3000); }; // 3 秒待って、ウィンドウが片付いてから詰める
     }
 
     private Theme T => Theme.Current;
@@ -181,7 +195,13 @@ public sealed class SettingsWindow : Window
             content.Margin = new Thickness(16, 0, 0, 0);
             content.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(content);
+            // 新しい版があるときは、バージョン情報に印を付ける
+            bool badge = page == Page.About && UpdateCheck.Available != null;
+            if (page == Page.About) _badgeShown = badge;
+            if (badge)
+                row.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = T.AccentBrush, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 12, 0) });
             var tile = new Tile { Height = 36, Margin = new Thickness(0, 2, 0, 2), Child = row };
+            System.Windows.Automation.AutomationProperties.SetName(tile, badge ? label + " " + L.T("（新しい版があります）") : label);
             if (cur) tile.IsSelected = true;
             var target = page;
             tile.Click += _ => { _page = target; _query = ""; Build(); };
@@ -286,9 +306,10 @@ public sealed class SettingsWindow : Window
         {
             foreach (var (page, _, label) in Pages)
             {
-                if (page == Page.About) continue;
                 var tmp = new StackPanel();
-                RenderInto(page, tmp);
+                // バージョン情報は、設定のある「更新」だけを検索の対象にする
+                if (page == Page.About) UpdateSection(tmp);
+                else RenderInto(page, tmp);
                 var hits = new List<FrameworkElement>();
                 Collect(tmp, label, Match, hits);
                 if (hits.Count == 0) continue;
@@ -831,6 +852,7 @@ public sealed class SettingsWindow : Window
             BorderThickness = new Thickness(added ? 2 : 1), BorderBrush = added ? T.AccentBrush : T.Stroke,
             ToolTip = L.T(w.Description), Tag = L.T(w.Title) + " " + L.T(w.Description),
         };
+        Describe(card, added ? L.T(w.Title) + " " + L.T("（追加済み）") : L.T(w.Title), L.T(w.Description));
         // Tile は、マウスが離れると背景と枠を透明に戻してしまうので、カードの見た目をここで保つ
         var normalBorder = card.BorderBrush;
         void Restore() { card.Background = card.IsMouseOver ? T.Hover : T.Surface; card.BorderBrush = normalBorder; }
@@ -848,6 +870,53 @@ public sealed class SettingsWindow : Window
         return card;
     }
 
+    private FrameworkElement ThemePresets()
+    {
+        (string name, ThemeMode mode, string accent, BarTintMode tint, string barColor)[] presets =
+        {
+            (L.T("Windows 標準"), ThemeMode.System, "", BarTintMode.Theme, ""),
+            ("Catppuccin Mocha", ThemeMode.Dark, "#CBA6F7", BarTintMode.Custom, "#1E1E2E"),
+            ("Tokyo Night", ThemeMode.Dark, "#7AA2F7", BarTintMode.Custom, "#1A1B26"),
+            ("Nord", ThemeMode.Dark, "#88C0D0", BarTintMode.Custom, "#2E3440"),
+            ("Rosé Pine", ThemeMode.Dark, "#EBBCBA", BarTintMode.Custom, "#191724"),
+        };
+        var row = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
+        foreach (var (name, mode, accent, tint, barColor) in presets)
+        {
+            bool active = _s.Theme == mode
+                && string.Equals(_s.AccentColor, accent, StringComparison.OrdinalIgnoreCase)
+                && _s.TaskbarTint == tint
+                && (tint != BarTintMode.Custom || string.Equals(_s.TaskbarCustomColor, barColor, StringComparison.OrdinalIgnoreCase));
+            var cBar = Theme.ParseColor(barColor) ?? (mode == ThemeMode.Light ? Color.FromRgb(0xF3, 0xF3, 0xF3) : Color.FromRgb(0x20, 0x20, 0x20));
+            var cAcc = Theme.ParseColor(accent) ?? Theme.SystemAccent();
+            var dot1 = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(cBar), BorderBrush = T.Stroke, BorderThickness = new Thickness(1) };
+            var dot2 = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(cAcc), Margin = new Thickness(-5, 0, 8, 0), BorderBrush = T.Stroke, BorderThickness = new Thickness(1) };
+            var inner = UiKit.Row(dot1, dot2, UiKit.Label(name, 13, T.Text, active ? FontWeights.SemiBold : FontWeights.Normal));
+            inner.VerticalAlignment = VerticalAlignment.Center;
+            var tile = new Tile
+            {
+                Padding = new Thickness(12, 8, 14, 8), Margin = new Thickness(0, 0, 8, 8),
+                CornerRadius = T.Corner(8),
+                RestBackground = T.Surface,
+                RestBorderBrush = active ? T.AccentBrush : T.Stroke,
+                BorderThickness = new Thickness(active ? 1.5 : 1),
+                Child = inner,
+                Tag = name,
+            };
+            Describe(tile, Selectable(name, active), "");
+            tile.Click += _ =>
+            {
+                _s.Theme = mode;
+                _s.AccentColor = accent;
+                _s.TaskbarTint = tint;
+                if (barColor.Length > 0) _s.TaskbarCustomColor = barColor;
+                Commit();
+            };
+            row.Children.Add(tile);
+        }
+        return row;
+    }
+
     private void LookPage(StackPanel p)
     {
         p.Children.Add(Section(L.T("モード"), first: true));
@@ -860,6 +929,9 @@ public sealed class SettingsWindow : Window
 
         p.Children.Add(Section(L.T("アクセント カラー")));
         p.Children.Add(Swatches());
+
+        p.Children.Add(Section(L.T("テーマ プリセット")));
+        p.Children.Add(ThemePresets());
 
         p.Children.Add(Section(L.T("背景と効果")));
         // 3 択はどれも ModernShell が自分で描くので、GPU が無い PC でも同じ見た目になる
@@ -943,7 +1015,7 @@ public sealed class SettingsWindow : Window
             L.T("書き出す"), ExportDiagnostics, icon: "\uE9D9"));
         p.Children.Add(ButtonRow(L.T("セーフ モードで再起動"), L.T("純正タスクバーのまま、ウィジェットとアニメーションをオフにして起動します。起動に失敗するときの切り分け用です"),
             L.T("再起動"), () => { if (Confirm(L.T("セーフ モードで再起動しますか？"))) RestartSafeRequested?.Invoke(); }, icon: "\uE777"));
-        p.Children.Add(ToggleRow(L.T("デバッグ ログを書き出す"), L.T("不具合の調査用です。通常はオフのままで構いません。オンにすると、動作の記録を modernshell.log に書きます"),
+        p.Children.Add(ToggleRow(L.T("デバッグ ログを書き出す"), L.T("不具合の調査用です。通常はオフのままで構いません。オンにすると、詳しい動作の記録も modernshell.log に書きます（エラーはオフでも記録します）"),
             _s.DebugLog, v => _s.DebugLog = v, true, "\uEBE8"));
         p.Children.Add(ButtonRow(L.T("設定とログ"), L.T("%AppData%\\ModernShell に settings.json と modernshell.log があります"),
             L.T("フォルダーを開く"), () => Launcher.Open("explorer.exe", "\"" + Settings.Directory + "\""), icon: "\uE8B7"));
@@ -962,7 +1034,7 @@ public sealed class SettingsWindow : Window
         };
         if (dlg.ShowDialog(this) != true) return;
         try { Diagnostics.Export(_s, dlg.FileName); }
-        catch (Exception ex) { Log.Error("export diagnostics", ex); MessageBox.Show(this, ex.Message, "書き出せませんでした", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { Log.Error("export diagnostics", ex); MessageBox.Show(this, ex.Message, L.T("書き出せませんでした"), MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     private void ExportSettings()
@@ -978,7 +1050,7 @@ public sealed class SettingsWindow : Window
             _s.SaveQuiet();
             File.Copy(Settings.FilePath, dlg.FileName, overwrite: true);
         }
-        catch (Exception ex) { Log.Error("export settings", ex); MessageBox.Show(this, ex.Message, "書き出せませんでした", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { Log.Error("export settings", ex); MessageBox.Show(this, ex.Message, L.T("書き出せませんでした"), MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     private void ImportSettings()
@@ -993,14 +1065,18 @@ public sealed class SettingsWindow : Window
             Settings.Replace(text);
             RestartRequested?.Invoke();
         }
-        catch (Exception ex) { Log.Error("import settings", ex); MessageBox.Show(this, ex.Message, "読み込めませんでした", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { Log.Error("import settings", ex); MessageBox.Show(this, ex.Message, L.T("読み込めませんでした"), MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     private void ResetSettings()
     {
-        if (!Confirm(L.T("すべての設定を初期状態に戻して、ModernShell を再起動しますか？\n（今の設定を残したいときは、先に「設定を書き出す」をしてください）"))) return;
-        Settings.Replace(null);
-        RestartRequested?.Invoke();
+        if (!Confirm(L.T("すべての設定を初期状態に戻して、ModernShell を再起動しますか？\n（今の設定は、設定フォルダーの settings.before-replace.json に残ります）"))) return;
+        try
+        {
+            Settings.Replace(null);
+            RestartRequested?.Invoke();
+        }
+        catch (Exception ex) { Log.Error("reset settings", ex); MessageBox.Show(this, ex.Message, L.T("初期化できませんでした"), MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     private bool Confirm(string message) =>
@@ -1057,6 +1133,8 @@ public sealed class SettingsWindow : Window
             Padding = new Thickness(28, 26, 28, 18), Child = hero,
         });
 
+        UpdateSection(p);
+
         p.Children.Add(Section(L.T("リンク")));
         p.Children.Add(LinkRow("\uE943", L.T("ソースコード"), "github.com/c0dei/ModernShell", L.T("開く"), () => Open("https://github.com/c0dei/ModernShell")));
         p.Children.Add(Section(L.T("使用しているもの")));
@@ -1066,7 +1144,33 @@ public sealed class SettingsWindow : Window
 
     private static void Open(string url)
     {
-        try { Launcher.Open(url); } catch { }
+        try { Launcher.Open(url); }
+        catch (Exception ex) { Log.Error("open url", ex); }
+    }
+
+    /// <summary>バージョン情報の「更新」: 確認の結果と、自動で確認するかの切り替え。</summary>
+    private void UpdateSection(StackPanel p)
+    {
+        p.Children.Add(Section(L.T("更新")));
+        void Check() => _ = UpdateCheck.CheckAsync();
+        if (UpdateCheck.Available is { } release)
+            p.Children.Add(ButtonRow(L.F("新しい版 {0} があります", release.Version),
+                L.T("ダウンロードしたら、ModernShell を終了してからファイルを置き換えてください。設定は引き継がれます"),
+                L.T("ダウンロード ページを開く"), () => Open(release.Url), accent: true, icon: "\uE896"));
+        else
+        {
+            var (title, desc) = UpdateCheck.State switch
+            {
+                UpdateCheck.Status.Checking => (L.T("確認しています…"), ""),
+                UpdateCheck.Status.UpToDate => (L.T("最新の版です"), L.F("現在の版: {0}", Version)),
+                UpdateCheck.Status.Failed => (L.T("更新を確認できませんでした"), L.T("インターネットの接続を確認して、もう一度試してください")),
+                _ => (L.T("更新はまだ確認していません"), L.F("現在の版: {0}", Version)),
+            };
+            p.Children.Add(ButtonRow(title, desc, L.T("今すぐ確認"), Check, enabled: UpdateCheck.State != UpdateCheck.Status.Checking, icon: "\uE895"));
+        }
+        p.Children.Add(ToggleRow(L.T("更新を自動で確認する"),
+            L.T("起動の少しあとと、そのあと 1 日 1 回、GitHub に新しい版があるかを確認します。設定や利用状況は送りません"),
+            _s.CheckForUpdates, v => { _s.CheckForUpdates = v; if (v) Check(); }, true, "\uE823"));
     }
 
     // ------------------------------------------------------------------
@@ -1181,6 +1285,16 @@ public sealed class SettingsWindow : Window
         };
     }
 
+    /// <summary>操作する部品に、読み上げ用の名前（行のタイトル）と説明を付ける。</summary>
+    private static void Describe(DependencyObject control, string name, string help)
+    {
+        System.Windows.Automation.AutomationProperties.SetName(control, name);
+        if (help.Length > 0) System.Windows.Automation.AutomationProperties.SetHelpText(control, help);
+    }
+
+    /// <summary>選択肢の読み上げ用の名前（選んでいるものは、そう伝える）。</summary>
+    private static string Selectable(string name, bool selected) => selected ? name + " " + L.T("（選択中）") : name;
+
     /// <summary>行の左側（タイトルと説明）。Tag に検索用の文字列を持たせる。</summary>
     private FrameworkElement Texts(string title, string desc)
     {
@@ -1200,6 +1314,7 @@ public sealed class SettingsWindow : Window
     private Border ToggleRow(string title, string desc, bool value, Action<bool> set, bool enabled = true, string icon = "")
     {
         var sw = new ToggleSwitch(value);
+        Describe(sw, title, desc);
         sw.Toggled += v => { set(v); Commit(); };
         return Card(Texts(title, desc), sw, enabled, icon);
     }
@@ -1222,6 +1337,7 @@ public sealed class SettingsWindow : Window
         {
             ItemFont = v => v.Length == 0 ? Theme.TextFont : new FontFamily(v),
         };
+        Describe(combo, L.T("フォント"), "");
         // 検索で全フォント名に一致しないよう、選択肢は検索用の文字に入れない
         return Card(Texts(L.T("フォント"), L.T("タスクバー・スタート メニュー・メニューの文字。設定画面には使いません")), combo);
     }
@@ -1232,6 +1348,7 @@ public sealed class SettingsWindow : Window
     private Border DropDownRow(string title, string desc, (string value, string label)[] options, string current, Action<string> set, bool enabled = true, string icon = "")
     {
         var combo = new FluentComboBox(options, current, v => { set(v); Commit(); });
+        Describe(combo, title, desc);
         var left = Texts(title, desc);
         left.Tag += " " + string.Join(" ", options.Select(o => o.label));
         return Card(left, combo, enabled, icon);
@@ -1249,6 +1366,8 @@ public sealed class SettingsWindow : Window
             Text = Fmt(slider.Value), Width = 60, Padding = new Thickness(6, 4, 6, 4), TextAlignment = TextAlignment.Right, VerticalContentAlignment = VerticalAlignment.Center,
             Background = T.SolidBackground, Foreground = T.Text, CaretBrush = T.Text, BorderBrush = T.Stroke, BorderThickness = new Thickness(1, 1, 1, 2), IsEnabled = enabled,
         };
+        Describe(slider, title, desc);
+        Describe(box, unit.Length > 0 ? title + " (" + unit + ")" : title, desc);
         slider.ValueChanged += v => box.Text = Fmt(v);
         slider.ValueCommitted += v => { set(v); Commit(); };
         void Apply()
@@ -1303,6 +1422,7 @@ public sealed class SettingsWindow : Window
             Text = value, MinWidth = 200, Padding = new Thickness(8, 5, 8, 5), Background = T.SolidBackground, Foreground = T.Text,
             CaretBrush = T.Text, BorderBrush = T.Stroke, BorderThickness = new Thickness(1, 1, 1, 2),
         };
+        Describe(box, title, desc);
         void Apply() { var v = box.Text.Trim(); if (v != value) { set(v); _s.Save(); } }
         box.LostFocus += (_, _) => Apply();
         box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Apply(); };
@@ -1320,6 +1440,7 @@ public sealed class SettingsWindow : Window
             Child = UiKit.Label(buttonText, 14, accent ? T.OnAccent : T.Text),
         };
         ((TextBlock)b.Child).HorizontalAlignment = HorizontalAlignment.Center;
+        Describe(b, title == buttonText ? title : title + ": " + buttonText, desc);
         b.MouseEnter += (_, _) => { b.Background = accent ? normal : T.ControlFillHover; if (accent) b.Opacity = 0.9; };
         b.MouseLeave += (_, _) => { b.Background = normal; b.BorderBrush = T.ControlBorder; b.Opacity = 1; };
         b.PreviewMouseLeftButtonDown += (_, _) => { if (!accent) b.Background = T.ControlFillPressed; else b.Opacity = 0.8; };
@@ -1398,6 +1519,7 @@ public sealed class SettingsWindow : Window
                 BorderThickness = new Thickness(it.selected ? 2 : 1), BorderBrush = it.selected ? T.AccentBrush : T.Stroke, Background = T.Surface,
                 ClipToBounds = true,
             };
+            Describe(card, Selectable(it.title, it.selected), it.desc);
             var normalBorder = card.BorderBrush;
             card.MouseLeave += (_, _) => { card.Background = T.Surface; card.BorderBrush = normalBorder; };
             card.GotKeyboardFocus += (_, _) => card.BorderBrush = normalBorder;
@@ -1723,6 +1845,7 @@ public sealed class SettingsWindow : Window
                 Width = 44, Height = 44, Margin = new Thickness(0, 0, 8, 8), CornerRadius = T.Corner(4), Background = fill,
                 BorderThickness = new Thickness(2), BorderBrush = sel ? T.Text : Brushes.Transparent, Child = inner, ToolTip = tip,
             };
+            Describe(tile, Selectable(tip, sel), "");
             tile.MouseLeave += (_, _) => { tile.Background = fill; tile.BorderBrush = sel ? T.Text : Brushes.Transparent; };
             tile.MouseEnter += (_, _) => tile.Background = fill;
             tile.Click += _ => onClick();
@@ -1789,6 +1912,7 @@ public sealed class SettingsWindow : Window
                 BorderThickness = new Thickness(2), BorderBrush = sel ? T.Text : Brushes.Transparent, Child = inner,
                 ToolTip = hex.Length == 0 ? L.T("Windows のアクセント カラー") : hex,
             };
+            Describe(tile, Selectable((string)tile.ToolTip, sel), "");
             tile.MouseLeave += (_, _) => { tile.Background = fill; tile.BorderBrush = sel ? T.Text : Brushes.Transparent; };
             tile.MouseEnter += (_, _) => tile.Background = fill;
             var value = hex;
@@ -1860,12 +1984,18 @@ public sealed class ToggleSwitch : StackPanel
         MouseLeave += (_, _) => _knob.Width = _knob.Height = 12;
     }
 
-    private void Flip()
+    internal void Flip()
     {
         _on = !_on;
         Refresh();
+        if (System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(this) is { } peer)
+            peer.RaisePropertyChangedEvent(System.Windows.Automation.TogglePatternIdentifiers.ToggleStateProperty,
+                _on ? System.Windows.Automation.ToggleState.Off : System.Windows.Automation.ToggleState.On,
+                _on ? System.Windows.Automation.ToggleState.On : System.Windows.Automation.ToggleState.Off);
         Toggled?.Invoke(_on);
     }
+
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new ToggleSwitchAutomationPeer(this);
 
     private void Refresh()
     {

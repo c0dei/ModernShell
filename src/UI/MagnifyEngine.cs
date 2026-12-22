@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -11,7 +12,8 @@ namespace ModernShell.UI;
 /// タスクバーのアイコンの拡大（Mac のドック風）。カーソルの位置からの距離で、各アイコンの拡大率を決める。
 /// - ホバーのみ: カーソルの下のアイコンだけを拡大する。
 /// - 両隣も: 距離に応じてなめらかに小さくなる釣り鐘型の拡大（真下が最大、隣は 7 割ほど、2 つ隣は 2 割ほど）。
-/// どちらも、目標の拡大率へ毎フレーム少しずつ近づけるので、カーソルを動かしても、カクつかずになめらかにつながる。
+/// 時間ベースの臨界減衰バネ（Critically Damped Spring）で追従するため、モニターのリフレッシュレート（60Hz/144Hz 等）に関わらず
+/// 初動が跳ねずになめらかに膨らみ、目標値で自然に収束する。
 /// レイアウトは動かさず、アイコンの描画だけを拡大する（拡大率の上限は、ボタンの大きさ・バーの太さに収まる範囲）。
 /// </summary>
 public sealed class MagnifyEngine : IDisposable
@@ -20,13 +22,14 @@ public sealed class MagnifyEngine : IDisposable
     {
         public required FrameworkElement Tile;
         public required ScaleTransform Scale;
-        public double Current = 1, Target = 1;
+        public double Current = 1, Target = 1, Velocity;
     }
 
     private readonly Panel _panel;
     private readonly bool _vertical, _neighbors;
     private readonly double _max, _unit;
     private readonly List<Item> _items = new();
+    private readonly Stopwatch _clock = new();
     private double? _pointer;
     private bool _rendering, _disposed;
 
@@ -80,21 +83,45 @@ public sealed class MagnifyEngine : IDisposable
             }
             it.Target = target;
         }
-        if (!_rendering && !_disposed) { _rendering = true; CompositionTarget.Rendering += OnFrame; }
+        if (!_rendering && !_disposed)
+        {
+            _rendering = true;
+            _clock.Restart();
+            CompositionTarget.Rendering += OnFrame;
+        }
     }
 
-    /// <summary>毎フレーム、現在の拡大率を目標へ近づける（動きがおさまったら止める）。</summary>
+    /// <summary>毎フレーム、経過時間に応じた臨界減衰バネで現在の拡大率を目標へ近づける（動きがおさまったら止める）。</summary>
     private void OnFrame(object? sender, EventArgs e)
     {
+        double dt = Math.Clamp(_clock.Elapsed.TotalSeconds, 0.001, 0.05);
+        _clock.Restart();
+
         bool moving = false;
+        bool smooth = ModernShell.Core.Anim.SystemEnabled; // Windows でアニメーションがオフなら、すぐ目標の大きさにする
+        double factor = Math.Clamp(ModernShell.Core.Anim.Factor, 0.5, 2.0);
         foreach (var it in _items)
         {
             double diff = it.Target - it.Current;
-            if (Math.Abs(diff) < 0.002) { it.Current = it.Target; }
-            else { it.Current += diff * 0.32; moving = true; }
+            if (!smooth || (Math.Abs(diff) < 0.0015 && Math.Abs(it.Velocity) < 0.01))
+            {
+                it.Current = it.Target;
+                it.Velocity = 0;
+            }
+            else
+            {
+                // 膨らむときは軽快、縮むときは少し余韻を残す（リフレッシュレート非依存の解析解）
+                double omega = (it.Target > it.Current ? 18.0 : 14.5) / factor;
+                double x = it.Current - it.Target;
+                double exp = Math.Exp(-omega * dt);
+                double temp = (it.Velocity + omega * x) * dt;
+                it.Velocity = (it.Velocity - omega * temp) * exp;
+                it.Current = it.Target + (x + temp) * exp;
+                moving = true;
+            }
             it.Scale.ScaleX = it.Scale.ScaleY = it.Current;
         }
-        if (!moving) { CompositionTarget.Rendering -= OnFrame; _rendering = false; }
+        if (!moving) { CompositionTarget.Rendering -= OnFrame; _rendering = false; _clock.Reset(); }
     }
 
     public void Dispose()

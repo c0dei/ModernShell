@@ -24,6 +24,7 @@ public static class CalendarStore
 {
     private static readonly object Gate = new();
     private static List<CalendarEvent>? _all;
+    private static bool _readOnly;
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static string PathName => Path.Combine(Settings.Directory, "calendar.json");
 
@@ -38,7 +39,12 @@ public static class CalendarStore
             if (File.Exists(PathName))
                 _all = JsonSerializer.Deserialize<List<CalendarEvent>>(File.ReadAllText(PathName)) ?? new();
         }
-        catch (Exception ex) { Log.Error("calendar load", ex); }
+        catch (Exception ex)
+        {
+            Log.Error("calendar load", ex);
+            // 読めないまま次の予定を保存すると、元の予定が消える。別名で残し、残せなければ保存しない
+            _readOnly = !AtomicFile.Preserve(PathName);
+        }
         return _all ??= new();
     }
 
@@ -86,12 +92,11 @@ public static class CalendarStore
         Version++;
         try
         {
-            Directory.CreateDirectory(Settings.Directory);
-            string json;
-            lock (Gate) json = JsonSerializer.Serialize(All(), Json);
-            string tmp = PathName + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, PathName, true);
+            lock (Gate)
+            {
+                if (_readOnly) return;
+                AtomicFile.WriteAllText(PathName, JsonSerializer.Serialize(All(), Json));
+            }
         }
         catch (Exception ex) { Log.Error("calendar save", ex); }
     }

@@ -129,8 +129,8 @@ public sealed class DesktopsFlyout
             var frame = new Border
             {
                 // 枠線（2px）の内側がちょうど FrameW × frameH になるよう、外寸は枠の分だけ大きくする（中身が枠に被って線が欠けないように）
-                Width = FrameW + 4, Height = frameH + 4, CornerRadius = new CornerRadius(outer), Background = t.Surface,
-                BorderThickness = new Thickness(2), BorderBrush = d.IsCurrent ? t.AccentBrush : Brushes.Transparent,
+                Width = FrameW + 4, Height = frameH + 4, CornerRadius = new CornerRadius(outer), Background = t.CardFill,
+                BorderThickness = new Thickness(d.IsCurrent ? 2 : 1), BorderBrush = d.IsCurrent ? t.AccentBrush : t.ControlBorder,
                 Child = content,
             };
             var label = UiKit.Label(d.Name, 12, t.Text, d.IsCurrent ? FontWeights.SemiBold : FontWeights.Normal);

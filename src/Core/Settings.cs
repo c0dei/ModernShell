@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace ModernShell.Core;
@@ -137,7 +138,7 @@ public sealed class Settings
     public MenuAlign IconMenuAlign { get; set; } = MenuAlign.Center;
     /// <summary>GPU が無い PC（ソフトウェア描画）を自動で判定して、アニメーションを短くするなど軽く動かす。</summary>
     public bool AutoLightMode { get; set; } = true;
-    /// <summary>デバッグ用のログ（modernshell.log）を書くか。通常はオフ。</summary>
+    /// <summary>詳しい動作の記録（デバッグ ログ）も modernshell.log に書くか。通常はオフ。エラーと警告は、オフでも書く。</summary>
     public bool DebugLog { get; set; } = false;
     /// <summary>プレビューをオフにしたときの、ウィンドウ名のリストの基準。</summary>
     public MenuAlign WindowListAlign { get; set; } = MenuAlign.Center;
@@ -321,6 +322,10 @@ public sealed class Settings
     public int WeatherRefreshMinutes { get; set; } = 20;
 
     // --- 一般 ---
+    /// <summary>新しい版が公開されているかを、自動で確認する（起動の少しあとと、そのあと 1 日 1 回）。</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>通知で知らせた版のタグ（同じ版を何度も知らせないため）。</summary>
+    public string NotifiedUpdateTag { get; set; } = "";
     public bool RunAtStartup { get; set; } = false;
     /// <summary>サインイン時に管理者として起動する（タスクスケジューラ）。RunAtStartup がオンのときだけ有効。</summary>
     public bool RunElevatedAtStartup { get; set; } = false;
@@ -336,9 +341,17 @@ public sealed class Settings
 
     // ---------------------------------------------------------------
     [JsonIgnore]
-    public static string Directory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ModernShell");
+    public static string Directory => DirectoryOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ModernShell");
+    /// <summary>テストで、本物の設定フォルダーの代わりに使う場所。</summary>
+    internal static string? DirectoryOverride { get; set; }
     [JsonIgnore]
     public static string FilePath => Path.Combine(Directory, "settings.json");
+    /// <summary>直近に正常だった設定の控え（1 世代）。設定ファイルが壊れていたときに、ここから戻す。</summary>
+    [JsonIgnore]
+    public static string BackupPath => FilePath + ".bak";
+    /// <summary>設定の読み込み・初期化で置き換える直前の設定。</summary>
+    [JsonIgnore]
+    public static string BeforeReplacePath => Path.Combine(Directory, "settings.before-replace.json");
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -358,24 +371,113 @@ public sealed class Settings
         return loaded;
     }
 
+    /// <summary>直近の読み込みの結果。Ok 以外は、起動したときに知らせる。</summary>
+    [JsonIgnore] public static SettingsLoadResult LastLoad { get; private set; }
+    /// <summary>読めなかった設定ファイルを退避できなかったので、上書きしないように保存を止めているか。</summary>
+    [JsonIgnore] public static bool SaveBlocked { get; private set; }
+
     private static Settings LoadCore()
     {
-        try
-        {
-            if (File.Exists(FilePath))
-            {
-                var text = File.ReadAllText(FilePath);
-                var loaded = JsonSerializer.Deserialize<Settings>(text, Json) ?? new Settings();
-                Migrate(loaded, text);
-                return loaded;
-            }
-        }
-        catch (Exception ex) { Log.Error("settings load", ex); }
+        LastLoad = SettingsLoadResult.Ok;
+        SaveBlocked = false;
+        _frozen = false;
+        if (!File.Exists(FilePath)) return Fresh();
 
+        var text = ReadWithRetry(FilePath);
+        if (text != null && TryParse(text) is { } loaded)
+        {
+            Migrate(loaded, text);
+            // 読めた内容を控えておく
+            try { AtomicFile.WriteAllText(BackupPath, text); }
+            catch (Exception ex) { Log.Error("settings backup", ex); }
+            return loaded;
+        }
+
+        // ここからは読めなかったとき。まず元のファイルを別名で残す。残せなければ、上書きしないように保存を止める
+        SaveBlocked = !AtomicFile.Preserve(FilePath);
+        Log.Warn($"settings: could not load {FilePath} (kept a copy: {!SaveBlocked})");
+
+        // 1) JSON としては読める: 読めない項目だけを除いて、ほかの項目は今の内容を使う
+        if (text != null && Salvage(text) is { } salvaged)
+        {
+            Migrate(salvaged, text);
+            LastLoad = SettingsLoadResult.Salvaged;
+            return salvaged;
+        }
+        // 2) 控えから戻す
+        if (File.Exists(BackupPath) && ReadWithRetry(BackupPath) is { } backup && TryParse(backup) is { } restored)
+        {
+            Migrate(restored, backup);
+            LastLoad = SettingsLoadResult.RestoredFromBackup;
+            return restored;
+        }
+        // 3) 初期状態
+        LastLoad = SettingsLoadResult.ResetToDefaults;
+        return Fresh();
+    }
+
+    /// <summary>初めて起動したときの設定。</summary>
+    private static Settings Fresh()
+    {
         var s = new Settings();
         s.PinnedStart.AddRange(Defaults.PinnedStart);
         s.PinnedTaskbar.AddRange(Defaults.PinnedTaskbar);
         return s;
+    }
+
+    /// <summary>ウイルス対策ソフトなどが一瞬開いていても読めるように、少し待って 3 回まで試す。</summary>
+    private static string? ReadWithRetry(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return File.ReadAllText(path); }
+            catch (Exception ex) when (attempt < 2 && ex is IOException or UnauthorizedAccessException) { System.Threading.Thread.Sleep(100); }
+            catch (Exception ex) { Log.Error("settings read", ex); return null; }
+        }
+    }
+
+    /// <summary>そのまま読めるなら設定を返す。JSON の誤り・知らない値・null の項目があれば null。</summary>
+    private static Settings? TryParse(string text)
+    {
+        try
+        {
+            using (var doc = JsonDocument.Parse(text))
+            {
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+                // null の項目は読めてしまうが、使う側で落ちるので、壊れた項目として扱う
+                if (doc.RootElement.EnumerateObject().Any(p => p.Value.ValueKind == JsonValueKind.Null)) return null;
+            }
+            return JsonSerializer.Deserialize<Settings>(text, Json);
+        }
+        catch (Exception ex) { Log.Error("settings load", ex); return null; }
+    }
+
+    /// <summary>
+    /// 項目を 1 つずつ確かめて、読めるものだけで設定を作る（新しい版の選択肢が入った設定を古い版で開いたときや、
+    /// 手で直して 1 か所だけ間違えたときに、ほかの設定まで失わないように）。JSON として読めなければ null。
+    /// </summary>
+    private static Settings? Salvage(string text)
+    {
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject root) return null;
+            var good = new JsonObject();
+            var dropped = new List<string>();
+            foreach (var (name, value) in root.ToList())
+            {
+                if (value == null) { dropped.Add(name); continue; }
+                try
+                {
+                    var probe = new JsonObject { [name] = value.DeepClone() };
+                    probe.Deserialize<Settings>(Json);
+                    good[name] = value.DeepClone();
+                }
+                catch (Exception) { dropped.Add(name); }
+            }
+            Log.Warn("settings: ignored unreadable items: " + string.Join(", ", dropped));
+            return good.Deserialize<Settings>(Json);
+        }
+        catch (Exception ex) { Log.Error("settings salvage", ex); return null; }
     }
 
     /// <summary>保存して Changed を発火（UI が作り直される）。</summary>
@@ -388,17 +490,25 @@ public sealed class Settings
     /// <summary>保存のみ（UI を作り直さない。トレイのピン留めなど細かい変更用）。</summary>
     public void SaveQuiet()
     {
-        if (_frozen || SafeMode) return;
+        if (_frozen || SafeMode || SaveBlocked) return;
         try
         {
-            System.IO.Directory.CreateDirectory(Directory);
-            var tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
-            File.Move(tmp, FilePath, overwrite: true);
+            lock (SaveGate)
+            {
+                // 置き換える前の内容を控えに回す（読める内容のときだけ。壊れた内容で控えを上書きしない）
+                try
+                {
+                    if (File.Exists(FilePath) && File.ReadAllText(FilePath) is var previous && IsValid(previous))
+                        AtomicFile.WriteAllText(BackupPath, previous);
+                }
+                catch (Exception ex) { Log.Error("settings backup", ex); }
+                AtomicFile.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+            }
         }
         catch (Exception ex) { Log.Error("settings save", ex); }
     }
 
+    private static readonly object SaveGate = new();
     private static bool _frozen;
     /// <summary>セーフ モード中か（設定を上書きしているので、保存しない）。</summary>
     [JsonIgnore] public static bool SafeMode { get; set; }
@@ -469,13 +579,15 @@ public sealed class Settings
     /// <summary>
     /// 設定ファイルを置き換える（null なら削除して初期状態に戻す）。このあと再起動して読み込み直す前提なので、
     /// 終了処理などで今の設定が上書き保存されないよう、以降の保存を止める。
+    /// 置き換える前の設定は <see cref="BeforeReplacePath"/> に残す。残せないときは、置き換えずに例外を返す。
     /// </summary>
     public static void Replace(string? json)
     {
-        _frozen = true;
         System.IO.Directory.CreateDirectory(Directory);
+        if (File.Exists(FilePath)) File.Copy(FilePath, BeforeReplacePath, overwrite: true);
+        _frozen = true;
         if (json == null) { if (File.Exists(FilePath)) File.Delete(FilePath); }
-        else File.WriteAllText(FilePath, json);
+        else AtomicFile.WriteAllText(FilePath, json);
     }
 
     public static IReadOnlyList<string> DefaultPinnedStart => Defaults.PinnedStart;
@@ -500,15 +612,27 @@ public sealed class Settings
     }
 }
 
+/// <summary>
+/// ログ（modernshell.log）。エラーと警告は、あとで原因を調べられるように常に書く。
+/// 詳しい動作の記録（<see cref="Info"/>）は、設定の「デバッグ ログ」がオンのときだけ書く。
+/// </summary>
 internal static class Log
 {
     private static readonly object Gate = new();
-    private static string PathName => System.IO.Path.Combine(Settings.Directory, "modernshell.log");
+    private const long MaxBytes = 2_000_000;
+    /// <summary>同じ内容のエラー・警告は、この間隔に 1 回だけ書く（1 秒ごとの処理が失敗し続けても、ログが埋まらないように）。</summary>
+    private static readonly TimeSpan RepeatInterval = TimeSpan.FromMinutes(1);
+    private static readonly Dictionary<string, (DateTime at, int skipped)> Repeats = new();
+    internal static string PathName => System.IO.Path.Combine(Settings.Directory, "modernshell.log");
+    /// <summary>1 つ前のログ（大きくなったら入れ替える）。</summary>
+    internal static string PreviousPathName => System.IO.Path.Combine(Settings.Directory, "modernshell.old.log");
 
     /// <summary>デバッグ ログがオンか。オフのときは、ログ用の重い調べもの（モジュール一覧など）を省くために使う。</summary>
     public static bool Enabled => Settings.Current?.DebugLog == true;
 
-    public static void Info(string msg) => Write("INFO ", msg);
+    public static void Info(string msg) { if (Enabled) Write("INFO ", msg); }
+    /// <summary>エラーではないが、あとで必要になる出来事（設定の復元、異常終了後の再起動など）。常に書く。</summary>
+    public static void Warn(string msg) => WriteThrottled("WARN ", msg, msg);
 
     /// <summary>起動からの経過時間付きで記録する（どこで時間がかかっているかを調べるため）。</summary>
     public static void Timing(string phase)
@@ -519,21 +643,49 @@ internal static class Log
         catch { ms = -1; }
         Write("INFO ", $"timing: {phase} (+{ms:0} ms from launch)");
     }
-    public static void Error(string where, Exception ex) => Write("ERROR", $"{where}: {ex}");
+    public static void Error(string where, Exception ex) => WriteThrottled("ERROR", $"{where}: {ex}", $"{where}|{ex.GetType().FullName}|{ex.Message}");
+
+    private static void WriteThrottled(string level, string msg, string key)
+    {
+        lock (Gate)
+        {
+            var now = DateTime.UtcNow;
+            if (Repeats.TryGetValue(key, out var r))
+            {
+                if (now - r.at < RepeatInterval) { Repeats[key] = (r.at, r.skipped + 1); return; }
+                if (r.skipped > 0) msg += $"{Environment.NewLine}  (repeated {r.skipped} more times since the last entry)";
+            }
+            if (Repeats.Count > 200) Repeats.Clear();
+            Repeats[key] = (now, 0);
+        }
+        Write(level, msg);
+    }
 
     private static void Write(string level, string msg)
     {
-        if (Settings.Current?.DebugLog != true) return; // デバッグ機能: 設定でオンにしたときだけ書く
         try
         {
             lock (Gate)
             {
                 System.IO.Directory.CreateDirectory(Settings.Directory);
                 var fi = new FileInfo(PathName);
-                if (fi.Exists && fi.Length > 2_000_000) fi.Delete();
+                if (fi.Exists && fi.Length > MaxBytes) fi.MoveTo(PreviousPathName, overwrite: true);
                 File.AppendAllText(PathName, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {level} {msg}{Environment.NewLine}");
             }
         }
         catch { /* ログ失敗は握りつぶす */ }
     }
+}
+
+/// <summary>設定の読み込みの結果。</summary>
+public enum SettingsLoadResult
+{
+    /// <summary>正常（初めての起動を含む）。</summary>
+    Ok,
+    /// <summary>読めない項目があったので、その項目だけ初期値にした。</summary>
+    Salvaged,
+    /// <summary>ファイルを読めなかったので、控えから戻した。</summary>
+    RestoredFromBackup,
+    /// <summary>ファイルも控えも読めなかったので、初期状態にした。</summary>
+    ResetToDefaults,
 }

@@ -58,6 +58,7 @@ public sealed class NetworkBarWidget : BarWidget
     protected override FrameworkElement BuildContent()
     {
         _signal = new SignalIcon(Vertical ? 18 : 20);
+        _signal.Set(0, T.AccentBrush, Track); // 取得完了前に空カードにならないよう、薄い 4 本バーを初期表示
         _wired = UiKit.Glyph("", Vertical ? 16 : 18, T.Text);
         _wired.Visibility = Visibility.Collapsed;
         var icon = new Grid { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
@@ -152,7 +153,7 @@ internal sealed class NetworkDetailsView : Border
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var names = new StackPanel();
-        names.Children.Add(UiKit.Label("Wi-Fi", 17, _t.Text, FontWeights.SemiBold));
+        names.Children.Add(UiKit.Label("Wi-Fi", 14, _t.Text, FontWeights.SemiBold));
         _sub = UiKit.Label("", 12, _t.TextSecondary);
         names.Children.Add(_sub);
         head.Children.Add(names);
@@ -170,24 +171,7 @@ internal sealed class NetworkDetailsView : Border
         root.Children.Add(head);
         root.Children.Add(_body);
 
-        var settings = new Tile { Padding = new Thickness(10, 10, 10, 10), Margin = new Thickness(0, 8, 0, 0) };
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(UiKit.Glyph("", 15, _t.TextSecondary));
-        var txt = UiKit.Label(L.T("ネットワークとインターネットの設定"), 13);
-        txt.TextWrapping = TextWrapping.Wrap; txt.TextTrimming = TextTrimming.None;
-        txt.Margin = new Thickness(12, 0, 8, 0);
-        Grid.SetColumn(txt, 1);
-        row.Children.Add(txt);
-        var chev = UiKit.Glyph("", 11, _t.TextSecondary);
-        Grid.SetColumn(chev, 2);
-        row.Children.Add(chev);
-        settings.Child = row;
-        settings.Click += _ => Launcher.Open("ms-settings:network");
-        root.Children.Add(new Border { Height = 1, Background = _t.Stroke, Margin = new Thickness(2, 8, 2, 0) });
-        root.Children.Add(settings);
+        root.Children.Add(PopupKit.FooterLink("", L.T("ネットワークとインターネットの設定"), () => Launcher.Open("ms-settings:network")));
 
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background, async (_, _) =>
         {

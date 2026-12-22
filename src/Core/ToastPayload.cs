@@ -76,7 +76,7 @@ internal static class ToastPayload
         finally { try { if (tmp != null) Directory.Delete(tmp, true); } catch { } }
     }
 
-    private static ToastLaunch? Parse(string xml)
+    internal static ToastLaunch? Parse(string xml)
     {
         var root = XDocument.Parse(xml).Root;
         if (root == null) return null;

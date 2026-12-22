@@ -104,7 +104,9 @@ public sealed class WeatherDetailsView : Border
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var big = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        big.Children.Add(new Border { Width = 72, Height = 72, CornerRadius = _t.Corner(16), Background = _t.Surface, Child = Sym(w.Code, 52, w.IsDay) });
+        var iconFrame = PopupKit.Card(Sym(w.Code, 52, w.IsDay), new Thickness(0), 16);
+        iconFrame.Width = 72; iconFrame.Height = 72;
+        big.Children.Add(iconFrame);
         var tempRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, -4, 0, 0) };
         tempRow.Children.Add(Label($"{w.Temperature:0}", 52, _t.Text, FontWeights.SemiBold));
         var unit = Label("℃", 24, _t.TextSecondary); unit.VerticalAlignment = VerticalAlignment.Center; unit.Margin = new Thickness(1, 6, 0, 0);
@@ -122,7 +124,12 @@ public sealed class WeatherDetailsView : Border
         info.Children.Add(desc);
         Grid.SetColumn(info, 1);
         head.Children.Add(info);
-        var refresh = new Tile { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(18), Background = _t.Surface, Child = UiKit.Glyph("", 13, _t.TextSecondary), ToolTip = L.T("今すぐ更新") };
+        var refresh = new Tile
+        {
+            Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(18),
+            RestBackground = _t.ControlFill, RestBorderBrush = _t.ControlBorder,
+            Child = UiKit.Glyph("", 13, _t.TextSecondary), ToolTip = L.T("今すぐ更新"),
+        };
         refresh.Click += _ => { refresh.Opacity = 0.4; Refresh(); };
         Grid.SetColumn(refresh, 2);
         head.Children.Add(refresh);
@@ -144,7 +151,9 @@ public sealed class WeatherDetailsView : Border
                     card.Children.Add(Label(items[i].label, 11, _t.TextSecondary));
                     var val = Label(items[i].value, 15, _t.Text, FontWeights.SemiBold); val.Margin = new Thickness(0, 1, 0, 0);
                     card.Children.Add(val);
-                    stats.Children.Add(new Border { Child = card, Padding = new Thickness(12, 8, 12, 9), CornerRadius = _t.Corner(8), Background = _t.Surface, Margin = new Thickness(i == 0 ? 0 : 4, 0, i == items.Count - 1 ? 0 : 4, 0) });
+                    var statCard = PopupKit.Card(card, new Thickness(12, 8, 12, 9), 8);
+                    statCard.Margin = new Thickness(i == 0 ? 0 : 4, 0, i == items.Count - 1 ? 0 : 4, 0);
+                    stats.Children.Add(statCard);
                 }
                 _body.Children.Add(stats);
             }
@@ -169,11 +178,12 @@ public sealed class WeatherDetailsView : Border
                 var sym = Sym(h.Code, 30, h.IsDay); sym.Margin = new Thickness(0, 2, 0, 0);
                 col.Children.Add(sym);
                 var t = Label(Num(h.Temp), 14, _t.Text, FontWeights.SemiBold); t.HorizontalAlignment = HorizontalAlignment.Center;
+                Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
                 col.Children.Add(t);
                 var rain = RainLabel(h.Rain, 10); rain.HorizontalAlignment = HorizontalAlignment.Center;
                 col.Children.Add(rain);
-                // 「今」の列は、薄い背景で目立たせる
-                row.Children.Add(new Border { Child = col, Padding = new Thickness(0, 6, 0, 6), Margin = new Thickness(1, 0, 1, 0), CornerRadius = _t.Corner(6), Background = now ? _t.Surface : Brushes.Transparent, BorderBrush = now ? NowBorder() : Brushes.Transparent, BorderThickness = new Thickness(1) });
+                // 「今」の列は、カード背景とアクセント枠で目立たせる
+                row.Children.Add(new Border { Child = col, Padding = new Thickness(0, 6, 0, 6), Margin = new Thickness(1, 0, 1, 0), CornerRadius = _t.Corner(6), Background = now ? _t.CardFill : Brushes.Transparent, BorderBrush = now ? NowBorder() : Brushes.Transparent, BorderThickness = new Thickness(1) });
             }
             _body.Children.Add(row);
         }
@@ -200,6 +210,7 @@ public sealed class WeatherDetailsView : Border
                 rain.HorizontalAlignment = HorizontalAlignment.Right; rain.VerticalAlignment = VerticalAlignment.Center; rain.Margin = new Thickness(0, 0, 8, 0);
                 Grid.SetColumn(rain, 2); g.Children.Add(rain);
                 var min = Label(Num(d.Min), 13, _t.TextSecondary); min.HorizontalAlignment = HorizontalAlignment.Right; min.VerticalAlignment = VerticalAlignment.Center; min.Margin = new Thickness(0, 0, 6, 0);
+                Typography.SetNumeralAlignment(min, FontNumeralAlignment.Tabular);
                 Grid.SetColumn(min, 3); g.Children.Add(min);
                 // 気温の幅の棒（全体の最低〜最高の中での位置。色は気温に合わせて、低い側は青〜、高い側は黄〜オレンジ）
                 var track = new Grid { Height = 5, VerticalAlignment = VerticalAlignment.Center };
@@ -211,11 +222,14 @@ public sealed class WeatherDetailsView : Border
                 });
                 Grid.SetColumn(track, 4); g.Children.Add(track);
                 var max = Label(Num(d.Max), 14, _t.Text, FontWeights.SemiBold); max.VerticalAlignment = VerticalAlignment.Center; max.Margin = new Thickness(8, 0, 0, 0);
+                Typography.SetNumeralAlignment(max, FontNumeralAlignment.Tabular);
                 Grid.SetColumn(max, 5); g.Children.Add(max);
                 _body.Children.Add(new Border
                 {
                     Child = g, Padding = new Thickness(8, 5, 4, 5), CornerRadius = _t.Corner(6), Margin = new Thickness(-8, 0, -4, 0),
-                    Background = i == 0 ? _t.Surface : Brushes.Transparent,
+                    Background = i == 0 ? _t.CardFill : Brushes.Transparent,
+                    BorderBrush = i == 0 ? _t.ControlBorder : Brushes.Transparent,
+                    BorderThickness = new Thickness(1),
                 });
             }
         }

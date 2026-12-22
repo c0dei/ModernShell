@@ -11,13 +11,8 @@ namespace ModernShell.UI;
 /// <summary>IME のウィジェットとポップアップで共有する色（アクセント色の上に載せる文字色など）。</summary>
 internal static class ImeLook
 {
-    /// <summary>アクセント色の上で読みやすい文字色（白 / 黒）。</summary>
-    public static Brush OnAccent(Theme t)
-    {
-        static double Lin(byte c) { double v = c / 255.0; return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); }
-        double lum = 0.2126 * Lin(t.Accent.R) + 0.7152 * Lin(t.Accent.G) + 0.0722 * Lin(t.Accent.B);
-        return lum > 0.179 ? Brushes.Black : Brushes.White;
-    }
+    /// <summary>アクセント色の上で読みやすい文字色（Theme.OnAccent と統一し、標準の青アクセントでも白文字にする）。</summary>
+    public static Brush OnAccent(Theme t) => t.OnAccent;
 
     public static Brush AccentTint(Theme t, byte alpha) => new SolidColorBrush(Color.FromArgb(alpha, t.Accent.R, t.Accent.G, t.Accent.B));
 
@@ -125,12 +120,9 @@ internal sealed class ImeDetailsView : Border
         Child = body;
 
         // 見出しと、今のモード
-        var head = new Grid { Margin = new Thickness(4, 2, 4, 8) };
-        head.Children.Add(UiKit.Label(L.T("日本語入力"), 13, _t.TextSecondary, FontWeights.SemiBold));
-        _current = UiKit.Label("", 13, _t.TextSecondary);
-        _current.HorizontalAlignment = HorizontalAlignment.Right;
-        head.Children.Add(_current);
-        body.Children.Add(head);
+        _current = UiKit.Label("", 12, _t.TextSecondary);
+        _current.VerticalAlignment = VerticalAlignment.Center;
+        body.Children.Add(PopupKit.Header(L.T("日本語入力"), _current, new Thickness(4, 2, 4, 8)));
 
         foreach (var (mode, glyph, sample, outline) in Modes)
         {
@@ -139,7 +131,7 @@ internal sealed class ImeDetailsView : Border
             g.TextTrimming = TextTrimming.None;
             g.HorizontalAlignment = HorizontalAlignment.Center;
             box.Child = g;
-            if (outline) box.BorderBrush = _t.TextSecondary; else box.Background = _t.Hover;
+            if (outline) box.BorderBrush = _t.TextSecondary; else { box.Background = _t.ControlFill; box.BorderBrush = _t.ControlBorder; }
 
             string subText = mode == ImeMode.Direct ? L.T("IME オフ") : sample;
             var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) };
@@ -183,23 +175,7 @@ internal sealed class ImeDetailsView : Border
         body.Children.Add(hint);
 
         // 設定へ
-        body.Children.Add(new Border { Height = 1, Background = _t.Stroke, Margin = new Thickness(0, 10, 0, 6) });
-        var open = new Tile { Padding = new Thickness(10) };
-        var og = new Grid();
-        og.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        og.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        og.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        og.Children.Add(UiKit.Glyph("", 15, _t.TextSecondary));
-        var txt = UiKit.Label(L.T("言語と入力の設定"), 13);
-        txt.Margin = new Thickness(12, 0, 0, 0);
-        Grid.SetColumn(txt, 1);
-        og.Children.Add(txt);
-        var chev = UiKit.Glyph("", 11, _t.TextSecondary);
-        Grid.SetColumn(chev, 2);
-        og.Children.Add(chev);
-        open.Child = og;
-        open.Click += _ => ImeBarWidget.OpenSettings();
-        body.Children.Add(open);
+        body.Children.Add(PopupKit.FooterLink("", L.T("言語と入力の設定"), ImeBarWidget.OpenSettings));
 
         _timer.Tick += (_, _) => Refresh();
         _soon.Tick += (_, _) => { _soon.Stop(); Refresh(); };
@@ -222,10 +198,10 @@ internal sealed class ImeDetailsView : Border
         foreach (var (mode, row, box, glyph, check) in _rows)
         {
             bool sel = s.Japanese && s.Mode == mode;
-            row.Background = sel ? ImeLook.AccentTint(_t, 0x30) : Brushes.Transparent;
+            row.Background = sel ? ImeLook.AccentTint(_t, _t.IsDark ? (byte)0x26 : (byte)0x18) : Brushes.Transparent;
             row.BorderBrush = sel ? _t.AccentBrush : Brushes.Transparent;
             check.Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
-            if (mode != ImeMode.Direct) box.Background = sel ? _t.AccentBrush : _t.Hover;
+            if (mode != ImeMode.Direct) box.Background = sel ? _t.AccentBrush : _t.ControlFill;
             glyph.Foreground = sel && mode != ImeMode.Direct ? onInk : _t.Text;
             row.IsEnabled = s.Usable;
             row.Opacity = s.Usable ? 1 : 0.5;

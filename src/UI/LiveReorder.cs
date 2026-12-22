@@ -195,7 +195,7 @@ public sealed class LiveReorder
         var tt = (TranslateTransform)el.RenderTransform;
         var prop = Axis;
         if (animate)
-            tt.BeginAnimation(prop, new DoubleAnimation(value, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            tt.BeginAnimation(prop, new DoubleAnimation(value, ModernShell.Core.Anim.Fixed(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         else
         {
             tt.BeginAnimation(prop, null);
@@ -236,19 +236,19 @@ public sealed class LiveReorder
             if (handled) return; // 設定の変更で作り直される
             foreach (var el in _items) { Set(el, 0, animate: true); }
             ((TranslateTransform)item.RenderTransform).BeginAnimation(_horizontal ? TranslateTransform.YProperty : TranslateTransform.XProperty,
-                new DoubleAnimation(0, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                new DoubleAnimation(0, ModernShell.Core.Anim.Fixed(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
             return;
         }
         if (DropOutside != null)
             ((TranslateTransform)item.RenderTransform).BeginAnimation(_horizontal ? TranslateTransform.YProperty : TranslateTransform.XProperty,
-                new DoubleAnimation(0, TimeSpan.FromMilliseconds(100)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                new DoubleAnimation(0, ModernShell.Core.Anim.Fixed(100)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
 
         double final = to == from ? 0
             : to > from ? _pos[to] + _size[to] - (_pos[from] + _size[from])
             : _pos[to] - _pos[from];
         var tt = (TranslateTransform)item.RenderTransform;
         var prop = Axis;
-        var snap = new DoubleAnimation(final, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        var snap = new DoubleAnimation(final, ModernShell.Core.Anim.Fixed(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
         snap.Completed += (_, _) =>
         {
             item.Effect = null;

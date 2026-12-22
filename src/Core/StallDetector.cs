@@ -15,6 +15,13 @@ public static class StallDetector
     /// <summary>UI スレッドで今やっている処理の名前（各処理の入口で書き換える）。</summary>
     public static volatile string Phase = "idle";
 
+    private static volatile bool _stalled;
+    /// <summary>
+    /// UI スレッドが 1 秒以上応答していないか。入力フックは、この間はキーやクリックを横取りせずに通す
+    /// （受け取っても処理できないので。Win キーは Windows 標準のスタートが開く）。
+    /// </summary>
+    public static bool UiStalled => _stalled;
+
     private static System.Reflection.PropertyInfo? _nameProp;
     private static System.Reflection.FieldInfo? _methodField;
 
@@ -70,11 +77,13 @@ public static class StallDetector
                         if (atDetection == null)
                         {
                             atDetection = now;
+                            _stalled = true;
                             Log.Info($"ui stall: not responding (phase: {now})");
                         }
                         else if (now != last) Log.Info($"ui stall: still not responding after {sw.ElapsedMilliseconds} ms (phase: {now})");
                         last = now;
                     }
+                    _stalled = false;
                     if (atDetection != null)
                         Log.Info($"ui stall: recovered after {sw.ElapsedMilliseconds} ms (phase at start: {atDetection}, now: {Phase})");
                 }

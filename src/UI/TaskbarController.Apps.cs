@@ -113,6 +113,9 @@ public sealed partial class TaskbarController
         return groups;
     }
 
+    private readonly Dictionary<string, double> _prevIndLen = new();
+    private Dictionary<string, double>? _nextIndLen;
+
     private void RebuildApps(bool force = false)
     {
         StallDetector.Phase = "taskbar: apps";
@@ -129,9 +132,11 @@ public sealed partial class TaskbarController
         var live = TaskWindows().ToList();
         var running = groups.Where(g => g.Pinned == null).OrderBy(g => _order.IndexOf(g.Key)).ToList();
 
+        _nextIndLen = new Dictionary<string, double>();
         _apps.Children.Clear();
         _buttonFor.Clear();
         _folderTiles.Clear();
+        _numberSlots.Clear();
         var pinnedIds = new List<string>();
         LiveReorder? reorder = null;
         if (!PinsFromWindows)
@@ -158,6 +163,7 @@ public sealed partial class TaskbarController
                 slotId = g.Pinned!.Id;
             }
             _apps.Children.Add(tile);
+            _numberSlots.Add((tile, folder != null ? null : g, folder));
             // ピン留めボタン（フォルダーも）はドラッグで並べ替え（つかむとカーソルに付いてきて、他のボタンがよける）
             if (reorder != null)
             {
@@ -170,9 +176,13 @@ public sealed partial class TaskbarController
             var tile = AppButton(g);
             foreach (var w in g.Windows) _buttonFor[w.Handle] = tile;
             _apps.Children.Add(tile);
+            _numberSlots.Add((tile, g, null));
         }
         _apps.Visibility = _apps.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         _currentMag = null;
+        _prevIndLen.Clear();
+        if (_nextIndLen != null) foreach (var kv in _nextIndLen) _prevIndLen[kv.Key] = kv.Value;
+        _nextIndLen = null;
         RebuildSecondaryApps();
         PruneWatched();
         LogGroups(slots.Where(s => s.Group != null).Select(s => s.Group!).Concat(running));
@@ -271,19 +281,23 @@ public sealed partial class TaskbarController
         content.Children.Add(main);
         if (running && _settings.ShowTaskbarBadges) AddBadges(content, g, t);
 
-        if (running) content.Children.Add(RunIndicator(t, g.Windows.Count, active, flashing));
+        if (running) content.Children.Add(RunIndicator(t, g.Key, g.Windows.Count, active, flashing));
 
+        Brush? restBg = active ? t.Hover : flashing && !t.IsHighContrast ? new SolidColorBrush(Color.FromArgb(0x20, 0xF7, 0xA4, 0x00)) : null;
+        Brush? restBorder = active ? t.ControlBorder : flashing && !t.IsHighContrast ? new SolidColorBrush(Color.FromArgb(0x66, 0xF7, 0xA4, 0x00)) : null;
         var tile = new Tile
         {
             Margin = Gap, Child = content,
-            Background = active ? t.Hover : Brushes.Transparent,
+            RestBackground = restBg,
+            RestBorderBrush = restBorder,
             // 実行中はプレビューにウィンドウ名が出るので、ツールチップは出さない（Windows と同じ）
             ToolTip = running ? (_settings.ShowThumbnailPreview ? null : string.Join("\n", g.Windows.Select(w => w.Title))) : g.Pinned?.Name,
         };
+        // 読み上げ用の名前: アプリ名と、複数あるときはウィンドウの数
+        System.Windows.Automation.AutomationProperties.SetName(tile, g.Windows.Count > 1 ? L.F("{0}（ウィンドウ {1} 個）", AppName(g), g.Windows.Count) : AppName(g));
         // 横のバーでは幅は内容に合わせて広がる（ウィンドウ名があるとき）。縦のバーは固定の大きさ
         if (Vertical) { tile.Width = TileSize.Width; tile.Height = TileSize.Height; }
         else { tile.MinWidth = TileSize.Width; tile.Height = TileSize.Height; }
-        tile.MouseLeave += (_, _) => { if (active) tile.Background = t.Hover; };
         if (_settings.MagnifyOnHover && !Anim.LightMode) AddMagnify(tile, icon);
 
         // カーソルを置くとウィンドウのプレビュー（実行中のときだけ）。クリック・右クリック・ドラッグで閉じる
@@ -313,20 +327,33 @@ public sealed partial class TaskbarController
     /// 実行中の印（ボタンの端の線）。ウィンドウが複数あるときは、その数（最大 3）だけ並べる。1 つめは前面（または点滅）なら長い線、ほかは短い点。
     /// バーのある画面の端の側に付ける（横のバーなら下/上の辺、縦のバーなら左/右の辺）。
     /// </summary>
-    private StackPanel RunIndicator(Theme t, int windowCount, bool active, bool flashing)
+    private StackPanel RunIndicator(Theme t, string groupKey, int windowCount, bool active, bool flashing)
     {
         var indicator = flashing ? new SolidColorBrush(Color.FromRgb(0xF7, 0xA4, 0x00)) : active ? t.AccentBrush : t.TextSecondary;
         int count = _settings.ShowWindowCountDots ? Math.Clamp(windowCount, 1, 3) : 1;
         bool lit = active || flashing;
+        double primaryLen = lit ? (count > 1 ? 12 : 16) : (count > 1 ? 4 : 6);
+        _nextIndLen?.TryAdd(groupKey, primaryLen);
+        double? prevLen = _prevIndLen.TryGetValue(groupKey, out var pv) ? pv : 0;
         var marks = new StackPanel { Orientation = Vertical ? Orientation.Vertical : Orientation.Horizontal };
         for (int i = 0; i < count; i++)
         {
-            double len = i > 0 ? 4 : lit ? (count > 1 ? 12 : 16) : (count > 1 ? 4 : 6);
-            marks.Children.Add(new Border
+            double len = i > 0 ? 4 : primaryLen;
+            var dot = new Border
             {
                 Width = Vertical ? 3 : len, Height = Vertical ? len : 3, CornerRadius = new CornerRadius(1.5), Background = indicator,
                 Margin = i == 0 ? new Thickness(0) : Vertical ? new Thickness(0, 3, 0, 0) : new Thickness(3, 0, 0, 0),
-            });
+            };
+            if (i == 0 && prevLen is { } from && Math.Abs(from - len) > 0.5 && Anim.SystemEnabled && !Anim.LightMode)
+            {
+                var prop = Vertical ? FrameworkElement.HeightProperty : FrameworkElement.WidthProperty;
+                dot.SetValue(prop, from);
+                dot.BeginAnimation(prop, new DoubleAnimation(from, len, Anim.Ms(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                });
+            }
+            marks.Children.Add(dot);
         }
         if (Vertical)
         {

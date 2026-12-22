@@ -129,6 +129,7 @@ internal sealed class CalendarDetailsView : Border
         // 時刻と日付
         _time = UiKit.Label("", 40, _t.Text, FontWeights.SemiBold);
         _time.TextTrimming = TextTrimming.None;
+        System.Windows.Documents.Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
         _date = UiKit.Label("", 13, _t.TextSecondary);
         body.Children.Add(_time);
         body.Children.Add(_date);
@@ -144,7 +145,8 @@ internal sealed class CalendarDetailsView : Border
         head.Children.Add(_month);
         var todayBtn = new Tile
         {
-            Padding = new Thickness(14, 6, 14, 6), CornerRadius = _t.Corner(8), BorderBrush = _t.Stroke, Margin = new Thickness(0, 0, 8, 0),
+            Padding = new Thickness(14, 6, 14, 6), CornerRadius = _t.Corner(8),
+            RestBackground = _t.ControlFill, RestBorderBrush = _t.ControlBorder, Margin = new Thickness(0, 0, 8, 0),
             Child = UiKit.Label(L.T("今日"), 13, _t.Text),
         };
         todayBtn.Click += _ => { _selected = _today = DateTime.Today; _month1 = new DateTime(_today.Year, _today.Month, 1); Rebuild(); };
@@ -178,7 +180,12 @@ internal sealed class CalendarDetailsView : Border
         // 予定の追加: 時刻（省略すると終日）・内容・追加ボタン
         _timeBox = MakeBox(64, L.T("時刻"), out var timeWrap);
         _titleBox = MakeBox(double.NaN, L.T("予定を追加"), out var titleWrap);
-        var addBtn = new Tile { Width = 34, Height = 34, CornerRadius = _t.Corner(8), Background = _t.Hover, Child = UiKit.Glyph("", 14, _t.Text), ToolTip = L.T("追加") };
+        var addBtn = new Tile
+        {
+            Width = 34, Height = 34, CornerRadius = _t.Corner(8),
+            RestBackground = _t.AccentBrush, RestBorderBrush = _t.ControlBorder, IsAccent = true,
+            Child = UiKit.Glyph("", 14, _t.OnAccent), ToolTip = L.T("追加"),
+        };
         addBtn.Click += _ => AddEvent();
         var add = new Grid { Margin = new Thickness(0, 4, 0, 0) };
         add.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -228,9 +235,11 @@ internal sealed class CalendarDetailsView : Border
         box.TextChanged += (_, _) => hintText.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var border = new Border
         {
-            Background = _t.Hover, BorderBrush = _t.Stroke, BorderThickness = new Thickness(1), CornerRadius = _t.Corner(8),
+            Background = _t.ControlFill, BorderBrush = _t.ControlBorder, BorderThickness = new Thickness(1), CornerRadius = _t.Corner(8),
             Padding = new Thickness(10, 0, 10, 0), Height = 34, Child = inner,
         };
+        box.GotKeyboardFocus += (_, _) => border.BorderBrush = _t.AccentBrush;
+        box.LostKeyboardFocus += (_, _) => border.BorderBrush = _t.ControlBorder;
         if (!double.IsNaN(width)) border.Width = width;
         frame = border;
         return box;

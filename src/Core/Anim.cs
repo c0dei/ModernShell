@@ -2,16 +2,28 @@ using System;
 
 namespace ModernShell.Core;
 
-/// <summary>開くときのアニメーションの長さ。設定の「アニメーションの速さ」を掛ける。</summary>
+/// <summary>
+/// 開くときのアニメーションの長さ。設定の「アニメーションの速さ」を掛ける。
+/// Windows の「アニメーション効果」がオフのときは、長さを 0 にして動かさない。
+/// </summary>
 public static class Anim
 {
-    /// <summary>長さにかける倍率（速い = 短く、ゆっくり = 長く）。</summary>
-    public static double Factor => (Settings.Current?.AnimationSpeed switch
+    /// <summary>テストで、Windows の設定の代わりに使う値。</summary>
+    internal static bool? SystemEnabledOverride { get; set; }
+
+    /// <summary>Windows の「設定 → アクセシビリティ → 視覚効果 → アニメーション効果」がオンか。</summary>
+    public static bool SystemEnabled => SystemEnabledOverride ?? System.Windows.SystemParameters.ClientAreaAnimation;
+
+    /// <summary>長さにかける倍率（速い = 短く、ゆっくり = 長く。Windows でアニメーションがオフなら 0）。</summary>
+    public static double Factor => !SystemEnabled ? 0 : (Settings.Current?.AnimationSpeed switch
     {
         AnimationSpeed.Fast => 0.6,
         AnimationSpeed.Slow => 1.7,
         _ => 1.0,
     }) * (LightMode ? 0.7 : 1.0);
+
+    /// <summary>設定の速さに関係ない決まった長さ（ドラッグでよける動きなど）。Windows でアニメーションがオフなら 0。</summary>
+    public static TimeSpan Fixed(double ms) => TimeSpan.FromMilliseconds(SystemEnabled ? ms : 0);
 
     private static bool? _noGpu;
 

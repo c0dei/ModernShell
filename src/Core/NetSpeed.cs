@@ -56,17 +56,16 @@ public static class NetSpeed
     /// <summary>速さ（Mbps）を、指定した単位（Kbps / Mbps / Gbps）での数字にする。2 つの値を同じ単位で並べるとき用。</summary>
     public static string FormatIn(double mbps, string unit) => unit switch
     {
-        "Gb/s" => (mbps / 1000).ToString("0.00"),
+        // 境目は丸めたあとの値で決める（"100.0" や "1000" のように、桁が 1 つ増えた形にならないように）
+        "Gb/s" => mbps >= 9995 ? (mbps / 1000).ToString("0.0") : (mbps / 1000).ToString("0.00"),
         "Kb/s" => (mbps * 1000).ToString("0"),
-        _ => mbps >= 100 ? mbps.ToString("0") : mbps.ToString("0.0"),
+        _ => mbps >= 99.95 ? mbps.ToString("0") : mbps.ToString("0.0"),
     };
 
-    /// <summary>速さ（Mbps）を、数字と単位に分ける。1 Mbps 未満は Kbps、1000 以上は Gbps。</summary>
+    /// <summary>速さ（Mbps）を、数字と単位に分ける。1 Mbps 未満は Kbps、1000 以上は Gbps。数字は多くても "99.9" の幅に収まる。</summary>
     public static (string value, string unit) Format(double mbps)
     {
-        if (mbps >= 1000) return ((mbps / 1000).ToString("0.00"), "Gb/s");
-        if (mbps >= 100) return (mbps.ToString("0"), "Mb/s");
-        if (mbps >= 1) return (mbps.ToString("0.0"), "Mb/s");
-        return ((mbps * 1000).ToString("0"), "Kb/s");
+        var unit = mbps >= 999.5 ? "Gb/s" : mbps >= 0.9995 ? "Mb/s" : "Kb/s";
+        return (FormatIn(mbps, unit), unit);
     }
 }

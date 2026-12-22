@@ -429,14 +429,32 @@ public static class Notes
 {
     private static string FilePath => Path.Combine(Settings.Directory, "notes.txt");
 
+    /// <summary>読み込みに失敗した（このまま保存すると、空の内容で上書きしてしまう）。</summary>
+    private static bool _unreadable;
+
     public static string Load()
     {
-        try { return File.Exists(FilePath) ? File.ReadAllText(FilePath) : ""; } catch { return ""; }
+        try
+        {
+            var text = File.Exists(FilePath) ? File.ReadAllText(FilePath) : "";
+            _unreadable = false;
+            return text;
+        }
+        catch (Exception ex) { Log.Error("notes load", ex); _unreadable = true; return ""; }
     }
 
     public static void Save(string text)
     {
-        try { Directory.CreateDirectory(Settings.Directory); File.WriteAllText(FilePath, text); }
+        try
+        {
+            // 読めなかったファイルは、別名で残せたときだけ上書きする
+            if (_unreadable)
+            {
+                if (text.Length == 0 || !AtomicFile.Preserve(FilePath)) return;
+                _unreadable = false;
+            }
+            AtomicFile.WriteAllText(FilePath, text);
+        }
         catch (Exception ex) { Log.Error("notes save", ex); }
     }
 }

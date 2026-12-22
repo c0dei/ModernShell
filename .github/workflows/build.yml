@@ -53,6 +53,10 @@ jobs:
             echo "version=${base}-ci.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
 
+      # テストが通らなければ、配布物は作らない
+      - name: Test
+        run: dotnet test tests/ModernShell.Tests -c Release
+
       # 標準: フォルダー版（ランタイム込み、DLL をそのまま置く）を zip にする。
       # 単一 exe は中の DLL をメモリへ写して使うため、常駐時の使用メモリが倍以上になる（実測 154 MB → 72 MB）
       - name: Publish (folder)

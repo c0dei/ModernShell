@@ -157,20 +157,15 @@ internal sealed class NotificationDetailsView : Border
         Child = root;
 
         // 見出し: 「通知  4件」 / すべてクリア
-        var head = new Grid { Margin = new Thickness(4, 0, 0, 10) };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var title = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        title.Children.Add(UiKit.Label(L.T("通知"), 17, _t.Text, FontWeights.SemiBold));
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         _countLabel = UiKit.Label("", 12, _t.TextSecondary);
-        _countLabel.Margin = new Thickness(8, 3, 0, 0);
-        title.Children.Add(_countLabel);
-        head.Children.Add(title);
-        _clearAll = new Tile { Padding = new Thickness(10, 5, 10, 5), Child = UiKit.Label(L.T("すべてクリア"), 13, _t.TextSecondary) };
+        _countLabel.VerticalAlignment = VerticalAlignment.Center;
+        _countLabel.Margin = new Thickness(0, 0, 8, 0);
+        _clearAll = new Tile { Padding = new Thickness(10, 4, 10, 4), CornerRadius = _t.Corner(6), RestBackground = _t.ControlFill, RestBorderBrush = _t.ControlBorder, Child = UiKit.Label(L.T("すべてクリア"), 12, _t.TextSecondary) };
         _clearAll.Click += async _ => { await NotificationControl.ClearAllAsync(); _sig = "\0"; Reload(); };
-        Grid.SetColumn(_clearAll, 1);
-        head.Children.Add(_clearAll);
-        root.Children.Add(head);
+        right.Children.Add(_countLabel);
+        right.Children.Add(_clearAll);
+        root.Children.Add(PopupKit.Header(L.T("通知"), right, new Thickness(2, 0, 2, 10)));
 
         // 応答不可
         _dnd = new ToggleSwitch(NotificationControl.DoNotDisturb, showLabel: false) { VerticalAlignment = VerticalAlignment.Center };
@@ -180,7 +175,9 @@ internal sealed class NotificationDetailsView : Border
         dndGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         dndGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         dndGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        dndGrid.Children.Add(IconBox(NotificationLook.GlyphMoon, _t.Hover, _t.Text, 36));
+        dndGrid.Children.Add(NotificationControl.DoNotDisturb
+            ? PopupKit.AccentIconBox(NotificationLook.GlyphMoon, 36, 15, 8)
+            : new Border { Width = 36, Height = 36, CornerRadius = _t.Corner(8), Background = _t.ControlFill, BorderBrush = _t.ControlBorder, BorderThickness = new Thickness(1), Child = UiKit.Glyph(NotificationLook.GlyphMoon, 15, _t.TextSecondary) });
         var dndText = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0) };
         dndText.Children.Add(UiKit.Label(L.T("応答不可"), 14, _t.Text, FontWeights.SemiBold));
         var dndSub = UiKit.Label(L.T("通知音とポップアップを止めます。切り替えは Windows の通知設定で"), 12, _t.TextSecondary);
@@ -190,7 +187,7 @@ internal sealed class NotificationDetailsView : Border
         dndGrid.Children.Add(dndText);
         Grid.SetColumn(_dnd, 2);
         dndGrid.Children.Add(_dnd);
-        root.Children.Add(new Border { Background = _t.Hover, CornerRadius = _t.Corner(10), Padding = new Thickness(12, 10, 12, 10), Child = dndGrid });
+        root.Children.Add(PopupKit.Card(dndGrid, new Thickness(12, 10, 12, 10), 10));
 
         // 通知の一覧（多いときはスクロール）
         root.Children.Add(new ScrollViewer
@@ -200,23 +197,7 @@ internal sealed class NotificationDetailsView : Border
         });
 
         // Windows の通知設定
-        var settings = new Tile { Padding = new Thickness(10), Margin = new Thickness(0, 8, 0, 0) };
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(UiKit.Glyph(NotificationLook.GlyphSettings, 15, _t.TextSecondary));
-        var txt = UiKit.Label(L.T("Windows の通知の設定"), 13);
-        txt.Margin = new Thickness(12, 0, 8, 0);
-        Grid.SetColumn(txt, 1);
-        row.Children.Add(txt);
-        var chev = UiKit.Glyph(NotificationLook.GlyphChevron, 11, _t.TextSecondary);
-        Grid.SetColumn(chev, 2);
-        row.Children.Add(chev);
-        settings.Child = row;
-        settings.Click += _ => Launcher.Open(NotificationControl.SettingsUri);
-        root.Children.Add(new Border { Height = 1, Background = _t.Stroke, Margin = new Thickness(2, 8, 2, 0) });
-        root.Children.Add(settings);
+        root.Children.Add(PopupKit.FooterLink(NotificationLook.GlyphSettings, L.T("Windows の通知の設定"), () => Launcher.Open(NotificationControl.SettingsUri)));
 
         _timer.Tick += (_, _) => { _dnd.IsOn = NotificationControl.DoNotDisturb; Reload(); };
         Loaded += (_, _) => { _timer.Start(); Reload(); };

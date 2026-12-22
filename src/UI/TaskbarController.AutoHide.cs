@@ -122,7 +122,7 @@ public sealed partial class TaskbarController
         _autoHideAnim?.Stop();
         _animShowing = showing;
         _animStep = 0;
-        int steps = Math.Max(1, (int)Math.Round(10 * (Anim.Factor <= 0 ? 1 : Anim.Factor)));
+        int steps = Math.Max(1, (int)Math.Round(10 * Anim.Factor)); // アニメーションがオフ（倍率 0）なら 1 回で動かす
         if (!_settings.AnimateStartMenu && !_settings.AnimatePreviews) steps = 1;
         var (dx, dy) = FullOffset();
         _autoHideAnim = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) =>

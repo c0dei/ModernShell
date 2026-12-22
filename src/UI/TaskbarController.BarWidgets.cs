@@ -50,7 +50,7 @@ public sealed partial class TaskbarController
                 {
                     w = info.Create();
                     var card = w.Build(Vertical, TileH);
-                    var t = new Tile { Child = card, Margin = Gap, Padding = new Thickness(0), Tag = id };
+                    var t = new Tile { Child = card, Margin = Gap, Padding = new Thickness(0), Tag = id, AccessibleLabel = L.T(info.Title) };
                     // 入力欄のあるウィジェットは、欄の上ではドラッグを始めない
                     canStart = e => e.OriginalSource is not DependencyObject d || !w.OwnsMouse(d);
                     tile = t;

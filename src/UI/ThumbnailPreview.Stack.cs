@@ -216,7 +216,7 @@ public sealed partial class ThumbnailPreview
                 if (c.From.X * c.To.X < 0) c.Rank = 1;
             }
             ShowPosition();
-            if (_animate)
+            if (_animate && Anim.SystemEnabled)
             {
                 _clock.Restart();
                 if (_frame == null)

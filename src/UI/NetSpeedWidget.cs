@@ -32,9 +32,8 @@ public sealed class NetSpeedBarWidget : BarWidget
     {
         var downSpec = new MetricSpec(L.T("受信"), NetSpeedColors.DownGlyph, NetSpeedColors.Down, false);
         var upSpec = new MetricSpec(L.T("送信"), NetSpeedColors.UpGlyph, NetSpeedColors.Up, false);
-        // 文字ラベルの形（テキスト・タイル）は、矢印を使わない。テキストは、受信だけ色を付ける
-        if (style == NetSpeedStyle.Text) { downSpec = downSpec with { Glyph = null }; upSpec = upSpec with { Glyph = null, Base = (T.Text as SolidColorBrush)?.Color ?? Colors.White }; }
-        if (style == NetSpeedStyle.Tile) { downSpec = downSpec with { Glyph = null }; upSpec = upSpec with { Glyph = null }; }
+        // 文字ラベルの形（テキスト・タイル）は、矢印を使わない
+        if (style is NetSpeedStyle.Text or NetSpeedStyle.Tile) { downSpec = downSpec with { Glyph = null }; upSpec = upSpec with { Glyph = null }; }
         MetricCell Make(MetricSpec sp) => style switch
         {
             NetSpeedStyle.HBar => new HBarCell(sp),
@@ -59,8 +58,10 @@ public sealed class NetSpeedBarWidget : BarWidget
         {
             _sharedUnit = UiKit.Label("Mb/s", 10, T.TextSecondary);
             _sharedUnit.TextTrimming = TextTrimming.None;
-            _sharedUnit.Margin = new Thickness(8, 0, 0, 0);
-            panel.Children.Add(_sharedUnit);
+            var unitBox = MetricCell.ReserveSpeedUnit(_sharedUnit);
+            unitBox.Margin = new Thickness(8, 0, 0, 0);
+            unitBox.VerticalAlignment = VerticalAlignment.Center;
+            panel.Children.Add(unitBox);
         }
         panel.Loaded += (_, _) => { NetSpeed.Updated += Apply; Apply(); };
         panel.Unloaded += (_, _) => NetSpeed.Updated -= Apply;
@@ -160,14 +161,9 @@ internal sealed class NetSpeedDetailsView : Border
         var body = new StackPanel();
         Child = body;
 
-        var head = new Grid { Margin = new Thickness(4, 2, 4, 8) };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(UiKit.Label(L.T("通信速度"), 13, _t.TextSecondary, FontWeights.SemiBold));
         var range = UiKit.Label(L.T("直近30秒"), 12, _t.TextSecondary);
-        Grid.SetColumn(range, 1);
-        head.Children.Add(range);
-        body.Children.Add(head);
+        range.VerticalAlignment = VerticalAlignment.Center;
+        body.Children.Add(PopupKit.Header(L.T("通信速度"), range, new Thickness(4, 2, 4, 8)));
 
         // 「ダウンロード」は別の場所で「Downloads（フォルダー）」と訳しているので、ここだけ直接切り替える
         _down = new SpeedCard(_t, NetSpeedColors.DownGlyph, L.IsEnglish ? "Download" : "ダウンロード", L.T("受信"), NetSpeedColors.Down);
@@ -184,22 +180,7 @@ internal sealed class NetSpeedDetailsView : Border
         linkRow.Children.Add(_link);
         body.Children.Add(linkRow);
 
-        var open = new Tile { Padding = new Thickness(10, 10, 10, 10), Margin = new Thickness(0, 8, 0, 0) };
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(UiKit.Glyph("", 15, _t.TextSecondary));
-        var txt = UiKit.Label(L.T("ネットワークの詳細を開く"), 13);
-        txt.Margin = new Thickness(12, 0, 0, 0);
-        Grid.SetColumn(txt, 1);
-        row.Children.Add(txt);
-        var chev = UiKit.Glyph("", 11, _t.TextSecondary);
-        Grid.SetColumn(chev, 2);
-        row.Children.Add(chev);
-        open.Child = row;
-        open.Click += _ => Launcher.Open("ms-settings:network-status");
-        body.Children.Add(open);
+        body.Children.Add(PopupKit.FooterLink("", L.T("ネットワークの詳細を開く"), () => Launcher.Open("ms-settings:network-status"), new Thickness(0, 8, 0, 0)));
 
         Loaded += (_, _) => { NetSpeed.Updated += Refresh; Refresh(); _ = RefreshLinkAsync(); };
         Unloaded += (_, _) => NetSpeed.Updated -= Refresh;
@@ -251,6 +232,7 @@ internal sealed class NetSpeedDetailsView : Border
                 Child = UiKit.Glyph(glyph, 20, _bright),
             };
             _value = UiKit.Label("0", 34, _bright, FontWeights.SemiBold);
+            System.Windows.Documents.Typography.SetNumeralAlignment(_value, FontNumeralAlignment.Tabular);
             _value.TextTrimming = TextTrimming.None;
             _unit = UiKit.Label("Mb/s", 16, t.TextSecondary);
             _unit.TextTrimming = TextTrimming.None;
@@ -282,7 +264,7 @@ internal sealed class NetSpeedDetailsView : Border
             var body = new StackPanel();
             body.Children.Add(head);
             body.Children.Add(_chart);
-            Root = new Border { Background = t.Surface, CornerRadius = t.Corner(14), Padding = new Thickness(14), Child = body };
+            Root = PopupKit.Card(body, new Thickness(14), 10);
         }
 
         public void Set(IReadOnlyList<double> history)

@@ -8,55 +8,79 @@ Start11 のような **モダンなスタートメニュー / タスクバー置
 > ModernShell は **別プロセスで自前の UI を描画し、公開 API だけで純正 UI を「横取り・非表示」にする** ため、
 > ModernShell が落ちても explorer は落ちません。
 
-## 機能 (v0.2)
+## 入手と起動
+
+[Releases](https://github.com/c0dei/ModernShell/releases) の `ModernShell-<版>-win-x64.zip` を好きな場所に展開して、中の `ModernShell.exe` を起動します。
+.NET ランタイム同梱なので、インストールは不要です。
+
+アップデートするときは、ModernShell を終了してから新しいファイルに置き換えます（設定は引き継がれます）。
+新しい版が公開されると、アプリ内（設定の「バージョン情報」・トレイの ModernShell アイコンのメニュー）で知らせます。
+確認では GitHub の公開 API を読むだけで、設定や利用状況は送りません。設定でオフにできます。
+
+## 機能
 
 ### スタートメニュー
 - Win キー単押し / 純正スタートボタンのクリックを横取りして独自スタートを表示（Win+E などの組み合わせはそのまま）
-- Acrylic / Mica 背景、角丸、ライト/ダーク自動追従、アクセントカラー
-- ピン留め（右クリックでピン留め/解除、ドラッグ＆ドロップで並べ替え、先頭へ移動）
+- 背景は単色 / 透過 / ぼかし、角丸、ライト/ダーク自動追従、アクセントカラー
+- ピン留め（右クリックでピン留め/解除、ドラッグ＆ドロップで並べ替え、フォルダー）、「最近使った」「よく使う」
 - すべてのアプリ（A–Z / 五十音の行でグループ化。ストアアプリ含む `shell:AppsFolder` を列挙）
 - インクリメンタル検索（前方一致・単語先頭・部分一致・頭文字、ひらがな/カタカナ・全角/半角を同一視）
   ↑↓ で選択、Enter で起動、Ctrl+Shift+Enter で管理者として起動、コマンド実行 / Web 検索
-- 管理者として実行、ファイルの場所を開く
 - 電源メニュー（ロック / スリープ / サインアウト / 再起動 / シャットダウン / ModernShell の終了）
-- **ウィジェット**（右側の列。個別にオン/オフ）: 時計とカレンダー、天気（Open-Meteo）、システム（CPU/メモリ/ディスク）、
-  フォルダー、最近使ったファイル、メモ
-- 背景効果: Windows 11 22H2 以降は公式の Mica/Acrylic、それ以外や透けない場合は Acrylic ぼかし（設定で切替）
+- ウィジェット（右側の列。個別にオン/オフ）: 時計とカレンダー、天気（Open-Meteo）、システム（CPU/メモリ/ディスク）、フォルダー、最近使ったファイル、メモ
 
 ### タスクバー（任意・既定 OFF）
 - 純正タスクバーを隠し、AppBar として独自タスクバーを表示（作業領域も正しく確保）
-- **スタイル × レイアウトの 4 通り**
+- 帯 / アイランド（Mac のドック風に浮いた島）、画面の下・上・左・右、3 段階の大きさ、中央 / 左寄せ、自動的に隠す、マルチモニター
+- ピン留めアプリは「Windows と共有」（Windows のタスクバーと同じ内容・並び順を自動で表示。Windows がピン留め変更の API を
+  提供していないため Windows → ModernShell の一方向）か「ModernShell で管理」（右クリックでピン留め、ドラッグで並べ替え、Windows から取り込み）
+- クリックで前面化 / 最小化、中クリックで新規起動、右クリックでジャンプリスト・ウィンドウの配置・閉じる
+- ウィンドウのプレビュー（横並び / 重ね、再生中は操作ボタン）、進捗バーと通知の印、点滅表示、ホバー時のアイコン拡大
+- **Win + 数字キー**: バーに並んでいる順のボタンを操作（下の表）
+- フォルダー: バーの空いている場所を右クリック →「フォルダーを追加」
+- トレイアイコン: 常に表示するものと「^」の中を、ドラッグで切り替え・並べ替え
+- ウィジェット（バーを右クリック →「ウィジェットを追加」。ドラッグで移動）: 検索、Everything、CPU・メモリ、ネットワーク、通信速度、音量、
+  クイック設定、IME、タスク ビュー、通知、バッテリー、再生中の曲、天気、カレンダー、時計、ポモドーロ、区切り線・スペース
 
-  | | まとめる（スタート＋アプリ） | 3 分割（左・中央・右） |
-  |---|---|---|
-  | **帯** | 従来の Win11 風 | 左=スタート / 中央=アプリ / 右=システム・時計 |
-  | **アイランド** | Mac のドック風（中身に合わせて伸縮）＋右に時計の島 | 3 つの独立した島 |
+| キー | 動作（左または上から 1〜9 番目、0 は 10 番目） |
+|---|---|
+| Win + 数字 | 起動。起動中なら前面に（前面なら最小化。ウィンドウが複数あれば順に切り替え） |
+| Win + Shift + 数字 | 新しく起動 |
+| Win + Ctrl + Shift + 数字 | 管理者として起動 |
+| Win + Ctrl + 数字 | 最後に使ったウィンドウを前面に |
+| Win + Alt + 数字 | そのボタンの右クリック メニュー |
 
-  アイランドは島ごとに別ウィンドウなので、島それぞれに Acrylic と角丸が付き、島の間のデスクトップはそのままクリックできる。
-  ホバー時のアイコン拡大（オフ可）、画面端からの余白を調整可能
-- スタート・検索・タスクビューの位置を「アプリと一緒（中央/左）」か「左端」から選択、検索・タスクビューは個別に非表示可
-- **通知領域（トレイアイコン）**: アプリのトレイアイコンを表示。「^」で隠れたアイコン、そこから常時表示するアイコンを選択・ドラッグで並べ替え
-- **ピン留めアプリ**: 「Windows と共有」（Windows のタスクバーと同じ内容・並び順を自動で表示。Windows がピン留め変更の API を
-  提供していないため Windows → ModernShell の一方向）か、「ModernShell で管理」（右クリックでピン留め、ドラッグで並べ替え、Windows から取り込み）
-- 高さ 28〜64 px、アプリアイコン 16〜32 px
-- クリックで最小化 ⇔ 復元（シェルフックで正確にアクティブ状態を追跡）、点滅（通知）表示
-- 中央 / 左寄せ、上 / 下、高さ変更
-- システムアイコン: ネットワーク接続状態、バッテリー残量（ノート PC のみ・充電中表示）
-- ピン留め＋実行中ウィンドウ、同一アプリのグループ化（複数ウィンドウは一覧ポップアップ）
-- **フォルダー**: バーの空いている場所を右クリック →「フォルダーを追加」。クリックで開き、「編集」で名前・アプリの追加と削除・並べ替え（バーの外へドラッグすると出せる）。ボタンの見た目はグリッド / 重ねから選べる
-- クリックで前面化 / 最小化、中クリックで新規起動、右クリックでピン留め・閉じる
-- 全画面アプリ中は最前面を解除
-- 時計（クリックで通知センター）、クイック設定ボタン、デスクトップの表示
+管理者として動いているアプリが前面のときは、Windows の制限でキーを受け取れないため、Windows 標準の動作になります
+（ModernShell を管理者として起動すれば受け取れます）。
 
-### 安全装置
-- **Ctrl + Alt + Shift + F12** でいつでも終了して純正タスクバーに戻る
+### アクセシビリティ
+- ボタン・スイッチ・ドロップダウン・スライダーは、画面の読み上げ向けの名前と操作に対応
+- Windows のコントラスト テーマ（ハイ コントラスト）では、Windows の色と単色の背景を使用
+- Windows の「アニメーション効果」がオフなら、動きを止める
+
+## 安全装置
+- **Ctrl + Alt + Shift + F12** でいつでも終了して純正タスクバーに戻る（画面の処理が固まっていても効きます）
 - **ウォッチドッグ**: 本体が強制終了・クラッシュしても、見張り役のプロセスが純正タスクバーとトレイアイコンを戻す
-- 終了時・例外時・次回起動時に純正タスクバーを自動で元に戻す
-- 万一隠れたままになったら `ModernShell.exe --restore`
+- 起動直後に続けて落ちた場合は、次の起動をセーフ モードにする
+- 終了時・例外時・次回起動時に純正タスクバーを自動で元に戻す。万一隠れたままになったら `ModernShell.exe --restore`
 - explorer が再起動しても (`TaskbarCreated`) 状態を再適用
-- スリープ復帰 / ロック解除時にキーボードフックを付け直す
+- キーとマウスのフックは専用スレッドに置き、スリープ復帰 / ロック解除時に付け直す
 
-## ビルド
+## 設定とログ
+
+`%AppData%\ModernShell` に保存します。
+
+| ファイル | 内容 |
+|---|---|
+| `settings.json` | 設定 |
+| `settings.json.bak` | 直近に正常だった設定の控え。`settings.json` が読めないときは、ここから戻す |
+| `settings.broken-日時.json` | 読めなかった設定ファイル（新しいものから 5 つ） |
+| `settings.before-replace.json` | 設定の読み込み・初期化の直前の設定 |
+| `modernshell.log` | エラーと警告（常に記録）。「デバッグ ログ」をオンにすると詳しい動作も記録。大きくなると `modernshell.old.log` へ |
+
+読めない項目が一部だけのとき（新しい版の選択肢を古い版で開いたなど）は、その項目だけを初期値にします。
+
+## ビルドとテスト
 
 Windows + .NET 8 SDK:
 
@@ -64,7 +88,13 @@ Windows + .NET 8 SDK:
 dotnet build ModernShell.csproj -c Release
 ```
 
-単一 exe にする場合:
+```bash
+dotnet test tests/ModernShell.Tests -c Release
+```
+
+テストは画面を出さず、設定フォルダーは一時フォルダーに差し替えて実行します。
+
+単一 exe にする場合（常駐時の使用メモリは多くなります）:
 
 ```bash
 dotnet publish ModernShell.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
@@ -72,23 +102,16 @@ dotnet publish ModernShell.csproj -c Release -r win-x64 --self-contained false -
 
 ### GitHub Actions（自動ビルド / リリース）
 
-- `main` への push・PR ごとに windows-latest でビルドし、Actions の Artifacts に置きます。
-- `v` から始まるタグを push すると、**Releases にランタイム込みの zip と単一 exe（x64 / ARM64）を自動で添付**します。
+- `main` への push・PR ごとに windows-latest でテストとビルドをして、Actions の Artifacts に置きます。
+- `v` から始まるタグを push すると、Releases にランタイム込みの zip（x64）を添付します。単一 exe と ARM64 は、今は作っていません。
 
 ```bash
-git tag v0.1.0
+git tag v1.4.0
 ```
 
 ```bash
-git push origin v0.1.0
+git push origin v1.4.0
 ```
-
-どちらも .NET ランタイム同梱なので、インストール不要でそのまま起動できます。
-
-- **zip（おすすめ）**: 好きな場所に展開して、中の `ModernShell.exe` を起動します。常駐時の使用メモリが少なくなります（実測 約 70 MB）。
-- **単一 exe（`-single.exe`）**: 1 ファイルで持ち運べますが、中の DLL をメモリへ写して使うため、使用メモリが倍以上になります（実測 約 150 MB）。
-
-設定ファイル: `%AppData%\ModernShell\settings.json` / ログ: `%AppData%\ModernShell\modernshell.log`
 
 ## アーキテクチャ
 
@@ -97,24 +120,25 @@ src/
   App.cs                  エントリポイント、単一インスタンス、各部品の配線、例外/復元処理
   Native/Win32.cs         P/Invoke 定義
   Core/
-    Hooks.cs              WH_KEYBOARD_LL / WH_MOUSE_LL（Win キー・スタートボタン横取り）
+    Hooks.cs              入力専用スレッド: WH_KEYBOARD_LL / WH_MOUSE_LL と緊急ホットキー
+    Diagnostics.cs        セーフ モード、診断情報の書き出し
+    Settings.cs           JSON 設定（控えと復元）、ログ
+    AtomicFile.cs         途中で壊れないファイル書き込み
+    UpdateCheck.cs        新しい版の確認
     NativeTaskbar.cs      純正タスクバーの非表示/復元、UIA でスタートボタン位置取得
-    AppCatalog.cs         shell:AppsFolder 列挙（デスクトップ + ストアアプリ）、起動
     ShellHost.cs          ManagedShell（トレイ・タスク一覧・純正タスクバー非表示）の起動と後始末
+    AppCatalog.cs         shell:AppsFolder 列挙（デスクトップ + ストアアプリ）、起動
     WidgetData.cs         ウィジェット用データ（天気・CPU/メモリ・フォルダー・最近使ったファイル・メモ）
-    WindowHelpers.cs      前面化・ピン留めと実行中ウィンドウの照合
-    IconHelper.cs         IShellItemImageFactory でアルファ付き高解像度アイコン
-    SystemActions.cs      電源操作、Win+A/N/D 等の送出、スタートアップ登録
-    Settings.cs           JSON 設定、ログ
+    Loc.cs / LocStrings.cs  日本語 / 英語の表示
   UI/
     StartMenuWindow.cs    スタートメニュー
-    TaskbarController.cs  タスクバー全体（レイアウト組み立て・アプリボタン・時計/システムアイコン）
-    AppBarReservation.cs  作業領域の予約だけを行う不可視 AppBar
-    BarSurface.cs         見た目 1 枚分（帯なら 1 枚、アイランドなら島ごとに 1 枚）
-    SettingsWindow.cs     設定画面（Fluent デザイン、トグルスイッチ）
-    WidgetPanel.cs        スタートメニューのウィジェット列
-    Theme.cs              配色・Mica/Acrylic 適用
-    Controls.cs           Tile（フラットボタン）、Flyout（モダンなコンテキストメニュー）
+    TaskbarController*.cs タスクバー全体（アプリボタン・トレイ・フォルダー・自動非表示・キー操作など）
+    BarWidgets.cs ほか *Widget.cs  バーのウィジェット
+    SettingsWindow.cs     設定画面（Fluent デザイン）
+    Theme.cs / SurfacePaint.cs     配色と背景
+    Accessibility.cs      画面の読み上げ向けの情報
+    Controls.cs / FluentControls.cs  自作のボタン・メニュー・ドロップダウン・スライダー
+tests/ModernShell.Tests   テスト
 verify/Verify.csproj      Linux 上でのコンパイル検証用（Windows では不要）
 ```
 
@@ -129,37 +153,18 @@ verify/Verify.csproj      Linux 上でのコンパイル検証用（Windows で�
 | トレイアイコン | 自前の `Shell_TrayWnd` でアイコン登録を受け取る（ManagedShell の TrayService、RetroBar と同じ） | explorer 内の通知領域を改変 |
 
 低レベルフック (`WH_*_LL`) は DLL 注入を伴わず、自プロセスのメッセージループで呼ばれます。
-コールバックは軽量にして重い処理は Dispatcher に回しています（遅いと OS にフックを外されるため）。
+コールバックは判定だけをして、処理は画面のスレッドに回しています（遅いと OS にフックを外されるため）。
+画面のスレッドが固まっている間は、キーを横取りせずにそのまま通します。
 
-## 既知の制限 / ロードマップ
+## 既知の制限
 
-- [x] 通知領域（トレイアイコン）— v0.2 で ManagedShell により対応
-- [ ] トレイアイコンのドラッグ並べ替え、通知バルーンの表示
-- [ ] 音量アイコンの実際の音量・ミュート反映（Core Audio）
-- [ ] アイランドの自動非表示（作業領域を確保しないモード）
-- [ ] マルチモニター（現在はプライマリのみ）
-- [ ] ストアアプリのウィンドウ（ApplicationFrameHost）の AUMID 判定精度向上
-- [ ] ジャンプリスト / 最近使ったファイル（おすすめ）
-- [ ] タスクバーのドラッグ並べ替え、ホバー時のサムネイルプレビュー（`DwmRegisterThumbnail`）
-- [ ] スタートのフォルダ（グループ）、レイアウト切替（Win7 風 / Win10 風）
-- [ ] すべてのアプリの頭文字ジャンプ、仮想化による高速化
-- [ ] 検索: ファイル検索（Windows Search の OLE DB）、設定項目検索
-- [ ] インストーラ、自動更新
-
-## 動作確認のお願い（未検証ポイント）
-
-このコードは Linux 上で Windows 用参照アセンブリに対してコンパイル確認済み（エラー/警告 0）ですが、
-**実機 Windows での実行確認はまだ**です。特に以下は環境差が出やすいので確認してください:
-
-1. Win キー単押しで純正スタートが開かず、ModernShell のスタートだけが開くか
-2. 純正タスクバーのスタートボタンのクリック横取り（UIA で位置が取れているか）
-3. Acrylic / Mica 背景が透過して見えるか（真っ黒になる場合は設定で「Solid」に）
-4. 独自タスクバー ON/OFF 切替で作業領域が正しく戻るか
-5. 高 DPI（125%/150%）での位置・サイズ
-6. アイランド型で島の角丸・Acrylic が島ごとに正しく描かれるか、島の幅がアプリの増減に追従するか
-
-問題があれば `%AppData%\ModernShell\modernshell.log` を確認してください。
+- インストーラと自動更新はありません（新しい版の通知のみ）
+- 「Windows と共有」のピン留めは、ModernShell から変更できません
+- 検索はアプリの検索とコマンド実行・Web 検索です。ファイル検索は Everything のウィジェットを使います
 
 ## ライセンス表記
 
-通知領域とタスク一覧に [ManagedShell](https://github.com/cairoshell/ManagedShell)（Apache-2.0）を使用しています。詳細は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+ModernShell は [MIT License](LICENSE) です。
+
+通知領域とタスク一覧に [ManagedShell](https://github.com/cairoshell/ManagedShell)（Apache-2.0）を使用しています。
+そのほかの同梱物を含む詳細は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

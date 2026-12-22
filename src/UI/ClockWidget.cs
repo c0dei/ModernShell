@@ -60,13 +60,14 @@ public sealed class ClockBarWidget : BarWidget
 
         // 文字色は、バーの色（テーマ・アクセント・指定色・壁紙の色）に合わせて、白か黒の見やすいほうにする
         var ink = InkOnBar(s);
-        _time = UiKit.Label("", Vertical ? 12 : 15, ink, FontWeights.SemiBold);
-        _date = UiKit.Label("", Vertical ? 11 : 12, ink);
+        _time = UiKit.Label("", Vertical ? 12 : 13.5, ink, FontWeights.SemiBold);
+        _date = UiKit.Label("", Vertical ? 10.5 : 11, ink);
         foreach (var tb in new[] { _time, _date })
         {
             tb.HorizontalAlignment = align;
             tb.TextAlignment = textAlign;
             tb.TextTrimming = TextTrimming.None;
+            System.Windows.Documents.Typography.SetNumeralAlignment(tb, FontNumeralAlignment.Tabular);
         }
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         _weekday = null; _dayNum = null; _progressCols = null;
@@ -138,6 +139,8 @@ public sealed class ClockBarWidget : BarWidget
                 break;
             }
             default:
+                _date.Opacity = 0.78;
+                if (!Vertical) _date.Margin = new Thickness(0, -1, 0, 0);
                 stack.Children.Add(_time);
                 stack.Children.Add(_date);
                 break;

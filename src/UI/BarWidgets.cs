@@ -102,8 +102,8 @@ public abstract class BarWidget
 
     internal static void PaintFrame(Border frame, bool background)
     {
-        frame.Background = background ? Theme.Current.Hover : Brushes.Transparent;
-        frame.BorderBrush = background ? Theme.Current.Stroke : Brushes.Transparent;
+        frame.Background = background ? Theme.Current.CardFill : Brushes.Transparent;
+        frame.BorderBrush = background ? Theme.Current.ControlBorder : Brushes.Transparent;
     }
 
     /// <summary>バーに置いたときの外側のボタン（隠すときは、余白ごと隠す）。</summary>
@@ -237,7 +237,7 @@ public sealed class SystemBarWidget : BarWidget
             SystemStyle.Sparkline => new SparkCell(sp, SystemHistory.Capacity),
             SystemStyle.Segments => new SegmentCell(sp),
             SystemStyle.Tile => new TileCell(sp),
-            _ => new TextCell(sp, true, false, true),
+            _ => new TextCell(sp, true, false, true, percent: true),
         };
         _cpuCell = Make(cpuSpec);
         _memCell = Make(memSpec);
@@ -434,6 +434,7 @@ public sealed class WeatherBarWidget : BarWidget
         _desc = UiKit.Label("", 11, T.TextSecondary);
         _desc.MaxWidth = 160;
         _desc.TextTrimming = TextTrimming.CharacterEllipsis;
+        _desc.Visibility = Visibility.Collapsed;
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
         text.Children.Add(_temp);
         text.Children.Add(_desc);
@@ -452,7 +453,7 @@ public sealed class WeatherBarWidget : BarWidget
     {
         if (_icon != null) WeatherSymbols.Apply(_icon, w.Code, w.IsDay);
         if (_temp != null) _temp.Text = $"{w.Temperature:0}°";
-        if (_desc != null) _desc.Text = $"{w.Place}  {w.Description}";
+        if (_desc != null) { _desc.Text = $"{w.Place}  {w.Description}"; _desc.Visibility = Visibility.Visible; }
         if (Card != null) Card.ToolTip = $"{w.Place}  {w.Description}  {w.Temperature:0}°（{L.F("最高 {0:0}° / 最低 {1:0}°", w.Max, w.Min)}）";
     }
 

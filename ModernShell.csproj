@@ -33,7 +33,16 @@
     <PackageReference Include="ManagedShell" Version="0.0.374" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="verify/**" />
+    <Compile Remove="verify/**;tests/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- テストから internal の部品を確かめる -->
+    <InternalsVisibleTo Include="ModernShell.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- ライセンス表記は、配布物（ビルド出力と publish）に必ず入れる。同梱するライブラリの条件 -->
+    <None Include="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="LICENSE" Condition="Exists('LICENSE')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <!-- Everything SDK（voidtools, MIT License）。Everything の検索結果を、アプリの独自ウィンドウに出すために使う -->

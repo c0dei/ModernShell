@@ -141,7 +141,7 @@ public sealed class StartMenuWindow : Window
             else _widgets.Open();
         }
         long widgetsMs = clock.ElapsedMilliseconds - pageMs;
-        bool animate = _settings.AnimateStartMenu;
+        bool animate = _settings.AnimateStartMenu && Anim.SystemEnabled;
         var anchor = AnchorProvider?.Invoke();
         var edge = anchor?.edge ?? TaskbarEdge.Bottom;
         // 表示する前に位置と中身の配置を済ませておく。表示してから動かしたり配置し直したりすると、
@@ -427,11 +427,13 @@ public sealed class StartMenuWindow : Window
             Height = 38,
             Margin = new Thickness(28, 28, 28, 12),
             CornerRadius = t.Corner(19),
-            Background = t.Surface,
-            BorderBrush = t.Stroke,
+            Background = t.ControlFill,
+            BorderBrush = t.ControlBorder,
             BorderThickness = new Thickness(1),
             Child = searchGrid,
         };
+        _search.GotKeyboardFocus += (_, _) => { searchBox.BorderBrush = t.AccentBrush; searchIcon.Foreground = t.AccentBrush; };
+        _search.LostKeyboardFocus += (_, _) => { searchBox.BorderBrush = t.ControlBorder; searchIcon.Foreground = t.TextSecondary; };
         main.Children.Add(searchBox);
 
         _content = new ContentControl { Margin = new Thickness(20, 4, 20, 0), Focusable = false };
@@ -572,7 +574,7 @@ public sealed class StartMenuWindow : Window
         var btn = new Tile
         {
             HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(10, 4, 10, 4),
-            Background = t.Surface, Child = row,
+            RestBackground = t.ControlFill, RestBorderBrush = t.ControlBorder, Child = row,
         };
         btn.Click += _ => onClick();
         g.Children.Add(btn);

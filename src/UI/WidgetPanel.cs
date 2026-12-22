@@ -28,9 +28,9 @@ public sealed class WidgetPanel : ScrollViewer
     private readonly SystemStats _stats = new();
     private readonly DispatcherTimer _tick;
     private TextBlock? _clockTime, _clockDate;
-    private (ProgressBar bar, TextBlock text)? _cpu, _mem;
+    private (Action<double> setBar, TextBlock text)? _cpu, _mem;
     /// <summary>ドライブごとの行（C:, D: …）。</summary>
-    private readonly List<(string root, ProgressBar bar, TextBlock text)> _disks = new();
+    private readonly List<(string root, Action<double> setBar, TextBlock text)> _disks = new();
     private int _ticks;
     private Action? _weatherAutoRefresh;
 
@@ -117,7 +117,7 @@ public sealed class WidgetPanel : ScrollViewer
             RefreshNetwork();
         }
 
-        static void Set((ProgressBar bar, TextBlock text) x, double v, string s) { x.bar.Value = v; x.text.Text = s; }
+        static void Set((Action<double> setBar, TextBlock text) x, double v, string s) { x.setBar(v); x.text.Text = s; }
     }
 
     // ------------------------------------------------------------------
@@ -198,7 +198,7 @@ public sealed class WidgetPanel : ScrollViewer
     {
         var tt = (TranslateTransform)card.RenderTransform;
         tt.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(y, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            new DoubleAnimation(y, ModernShell.Core.Anim.Fixed(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
     }
 
     private void EndDrag()
@@ -213,7 +213,7 @@ public sealed class WidgetPanel : ScrollViewer
             : to > from ? _tops[to] + _heights[to] - (_tops[from] + _heights[from])
             : _tops[to] - _tops[from];
         var tt = (TranslateTransform)card.RenderTransform;
-        var snap = new DoubleAnimation(tt.Y, finalY, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        var snap = new DoubleAnimation(tt.Y, finalY, ModernShell.Core.Anim.Fixed(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
         snap.Completed += (_, _) =>
         {
             card.Effect = null;
@@ -248,6 +248,9 @@ public sealed class WidgetPanel : ScrollViewer
         var stack = new StackPanel();
         var h = new DockPanel { Margin = new Thickness(0, 0, 0, 8), Background = Brushes.Transparent };
         var grip = UiKit.Glyph("\uE76F", 12, t.TextSecondary);
+        grip.Opacity = 0.35;
+        h.MouseEnter += (_, _) => grip.Opacity = 0.9;
+        h.MouseLeave += (_, _) => grip.Opacity = 0.35;
         DockPanel.SetDock(grip, Dock.Right);
         h.Children.Add(grip);
         if (action != null) { DockPanel.SetDock(action, Dock.Right); h.Children.Add(action); }
@@ -256,7 +259,7 @@ public sealed class WidgetPanel : ScrollViewer
         stack.Children.Add(body);
         return new Border
         {
-            Background = t.Surface, BorderBrush = t.Stroke, BorderThickness = new Thickness(1),
+            Background = t.Surface, BorderBrush = t.ControlBorder, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(t.Radius), Padding = new Thickness(14, 12, 14, 14),
             Margin = new Thickness(0, 0, 0, 8), Child = stack,
         };
@@ -265,6 +268,7 @@ public sealed class WidgetPanel : ScrollViewer
     private Border ClockCard(Theme t)
     {
         _clockTime = UiKit.Label("", Fs(34), t.Text, FontWeights.SemiBold);
+        System.Windows.Documents.Typography.SetNumeralAlignment(_clockTime, FontNumeralAlignment.Tabular);
         _clockDate = UiKit.Label("", Fs(13), t.TextSecondary);
         var body = new StackPanel();
         body.Children.Add(_clockTime);
@@ -273,23 +277,30 @@ public sealed class WidgetPanel : ScrollViewer
         return Card(t, L.T("時計とカレンダー"), body);
     }
 
-    /// <summary>今月のカレンダー（今日を強調）。</summary>
+    /// <summary>今月のカレンダー（今日を強調、土日を控えめに色分け）。</summary>
     private static UIElement Calendar(Theme t)
     {
         var today = DateTime.Today;
         var first = new DateTime(today.Year, today.Month, 1);
+        Brush sunBrush = t.IsHighContrast ? t.Text : new SolidColorBrush(t.IsDark ? Color.FromRgb(0xFF, 0x8F, 0x7E) : Color.FromRgb(0xC4, 0x2B, 0x1C));
+        Brush satBrush = t.IsHighContrast ? t.Text : new SolidColorBrush(t.IsDark ? Color.FromRgb(0x8F, 0xB4, 0xFF) : Color.FromRgb(0x0F, 0x6C, 0xBD));
         var grid = new UniformGrid { Columns = 7, Margin = new Thickness(0, 10, 0, 0) };
-        foreach (var d in new[] { L.T("日"), L.T("月"), L.T("火"), L.T("水"), L.T("木"), L.T("金"), L.T("土") })
+        var dows = new[] { L.T("日"), L.T("月"), L.T("火"), L.T("水"), L.T("木"), L.T("金"), L.T("土") };
+        for (int i = 0; i < 7; i++)
         {
-            var l = UiKit.Label(d, Fs(11), t.TextSecondary);
+            var fg = i == 0 ? sunBrush : i == 6 ? satBrush : t.TextSecondary;
+            var l = UiKit.Label(dows[i], Fs(11), fg);
             l.HorizontalAlignment = HorizontalAlignment.Center;
+            l.Margin = new Thickness(0, 0, 0, 4);
             grid.Children.Add(l);
         }
         for (int i = 0; i < (int)first.DayOfWeek; i++) grid.Children.Add(new Border());
         for (int day = 1; day <= DateTime.DaysInMonth(today.Year, today.Month); day++)
         {
             bool isToday = day == today.Day;
-            var l = UiKit.Label(day.ToString(), Fs(12), isToday ? t.OnAccent : t.Text, isToday ? FontWeights.SemiBold : FontWeights.Normal);
+            var dow = (DayOfWeek)(((int)first.DayOfWeek + day - 1) % 7);
+            var fg = isToday ? t.OnAccent : dow == DayOfWeek.Sunday ? sunBrush : dow == DayOfWeek.Saturday ? satBrush : t.Text;
+            var l = UiKit.Label(day.ToString(), Fs(12), fg, isToday ? FontWeights.SemiBold : FontWeights.Normal);
             l.HorizontalAlignment = HorizontalAlignment.Center;
             grid.Children.Add(new Border
             {
@@ -375,26 +386,44 @@ public sealed class WidgetPanel : ScrollViewer
     private Border SystemCard(Theme t)
     {
         var body = new StackPanel();
-        (ProgressBar, TextBlock) Row(string label)
+        var trackBrush = t.IsHighContrast ? t.Stroke : new SolidColorBrush(Color.FromArgb(0x38, 0x80, 0x80, 0x80));
+        var warnBrush = t.IsHighContrast ? t.AccentBrush : new SolidColorBrush(t.IsDark ? Color.FromRgb(0xFF, 0x8A, 0x75) : Color.FromRgb(0xC4, 0x2B, 0x1C));
+        (Action<double>, TextBlock) Row(string label)
         {
             var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Fs(84)) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
             g.Children.Add(UiKit.Label(label, Fs(12)));
-            var bar = new ProgressBar
+
+            // 角丸カプセル型の進捗バー（WPF 標準 ProgressBar の角張りをなくす）
+            var cFill = new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) };
+            var cRest = new ColumnDefinition { Width = new GridLength(100, GridUnitType.Star) };
+            var fill = new Border { Background = t.AccentBrush, CornerRadius = new CornerRadius(2.5) };
+            var barGrid = new Grid { Height = 5, VerticalAlignment = VerticalAlignment.Center };
+            barGrid.ColumnDefinitions.Add(cFill);
+            barGrid.ColumnDefinitions.Add(cRest);
+            barGrid.Children.Add(fill);
+            var track = new Border { Height = 5, VerticalAlignment = VerticalAlignment.Center, Background = trackBrush, CornerRadius = new CornerRadius(2.5), Child = barGrid };
+            Grid.SetColumn(track, 1);
+            g.Children.Add(track);
+
+            void SetPct(double pct)
             {
-                Height = 4, Maximum = 100, VerticalAlignment = VerticalAlignment.Center, BorderThickness = new Thickness(0),
-                Foreground = t.AccentBrush, Background = t.Stroke,
-            };
-            Grid.SetColumn(bar, 1);
-            g.Children.Add(bar);
+                double v = Math.Clamp(pct, 0, 100);
+                cFill.Width = new GridLength(v, GridUnitType.Star);
+                cRest.Width = new GridLength(Math.Max(0.001, 100 - v), GridUnitType.Star);
+                fill.Visibility = v <= 0.2 ? Visibility.Collapsed : Visibility.Visible;
+                fill.Background = v >= 80 ? warnBrush : t.AccentBrush;
+            }
+
             var val = UiKit.Label("", Fs(12), t.TextSecondary);
             val.HorizontalAlignment = HorizontalAlignment.Right;
+            System.Windows.Documents.Typography.SetNumeralAlignment(val, FontNumeralAlignment.Tabular);
             Grid.SetColumn(val, 2);
             g.Children.Add(val);
             body.Children.Add(g);
-            return (bar, val);
+            return (SetPct, val);
         }
         _cpu = Row("CPU");
         _mem = Row(L.T("メモリ"));

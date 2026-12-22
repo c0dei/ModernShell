@@ -77,11 +77,19 @@ internal sealed class NowPlayingCard : Border
 {
     private const int WaveBars = 48;
     private const string RepeatAll = "", RepeatOne = "";
-    private static readonly Brush Dim = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255));
+    private static Brush DimBrush(Theme t)
+    {
+        var c = t.Text is SolidColorBrush sb ? sb.Color : Colors.White;
+        var b = new SolidColorBrush(Color.FromArgb(0x38, c.R, c.G, c.B));
+        b.Freeze();
+        return b;
+    }
     private readonly WMC.GlobalSystemMediaTransportControlsSession _s;
     private readonly Theme _t = Theme.Current;
+    private readonly Brush _dim;
     private readonly TextBlock _title, _artist, _pos, _dur, _playGlyph, _shuffleGlyph, _repeatGlyph;
-    private readonly Border _liveChip, _cover, _fill, _track, _playhead, _playBtn, _shuffleBtn, _repeatBtn;
+    private readonly Border _liveChip, _cover, _fill, _track, _playhead;
+    private readonly Tile _playBtn, _shuffleBtn, _repeatBtn;
     private readonly Border[] _bars = new Border[WaveBars];
     private readonly Grid _waveHost;
     private readonly StackPanel _middle;
@@ -98,9 +106,9 @@ internal sealed class NowPlayingCard : Border
         var note = UiKit.Glyph("", 22, _t.TextSecondary);
         note.HorizontalAlignment = HorizontalAlignment.Center;
         note.VerticalAlignment = VerticalAlignment.Center;
-        _cover = new Border { Width = 72, Height = 72, CornerRadius = _t.Corner(10), Background = _t.Hover, Child = note, ClipToBounds = true };
+        _cover = new Border { Width = 72, Height = 72, CornerRadius = _t.Corner(10), Background = _t.ControlFill, BorderBrush = _t.ControlBorder, BorderThickness = new Thickness(1), Child = note, ClipToBounds = true };
 
-        var label = UiKit.Label(L.T("再生中"), 11, _t.TextSecondary);
+        var label = UiKit.Label(L.T("再生中"), 11, _t.AccentBrush, FontWeights.SemiBold);
         _title = UiKit.Label("", 18, _t.Text, FontWeights.Bold);
         _artist = UiKit.Label("", 13, _t.TextSecondary);
         _title.TextTrimming = _artist.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -113,14 +121,15 @@ internal sealed class NowPlayingCard : Border
         head.Children.Add(_cover);
         head.Children.Add(text);
 
-        // 波形（曲の中身ではなく、曲ごとに決まる飾りの形）。再生済みはアクセント色、白い縦線が現在位置。クリックでその位置へ移動
+        // 波形（曲の中身ではなく、曲ごとに決まる飾りの形）。再生済みはアクセント色、縦線が現在位置。クリックでその位置へ移動
+        _dim = DimBrush(_t);
         var grid = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = WaveBars };
         for (int i = 0; i < WaveBars; i++)
         {
-            _bars[i] = new Border { Margin = new Thickness(1, 0, 1, 0), CornerRadius = new CornerRadius(2), Background = Dim, VerticalAlignment = VerticalAlignment.Center, Height = 6 };
+            _bars[i] = new Border { Margin = new Thickness(1, 0, 1, 0), CornerRadius = new CornerRadius(2), Background = _dim, VerticalAlignment = VerticalAlignment.Center, Height = 6 };
             grid.Children.Add(_bars[i]);
         }
-        _playhead = new Border { Width = 2, CornerRadius = new CornerRadius(1), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
+        _playhead = new Border { Width = 2, CornerRadius = new CornerRadius(1), Background = _t.Text, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
         _waveHost = new Grid { Height = 56, Background = Brushes.Transparent, Cursor = Cursors.Hand };
         _waveHost.Children.Add(grid);
         _waveHost.Children.Add(_playhead);
@@ -128,12 +137,14 @@ internal sealed class NowPlayingCard : Border
         _waveHost.SizeChanged += (_, _) => UpdatePosition();
 
         _fill = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = _t.AccentBrush, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-        _track = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = _t.Hover, Child = _fill, ClipToBounds = true };
+        _track = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = _t.ControlBorder, Child = _fill, ClipToBounds = true };
         // 細いバーはつかみにくいので、見えない当たり判定を上下に広げる
         var hit = new Border { Background = Brushes.Transparent, Padding = new Thickness(0, 7, 0, 7), Child = _track, Cursor = Cursors.Hand };
         hit.MouseLeftButtonUp += (_, e) => SeekTo(e.GetPosition(_track).X, _track.ActualWidth);
         _pos = UiKit.Label("0:00", 12, _t.TextSecondary);
         _dur = UiKit.Label("0:00", 12, _t.TextSecondary);
+        System.Windows.Documents.Typography.SetNumeralAlignment(_pos, FontNumeralAlignment.Tabular);
+        System.Windows.Documents.Typography.SetNumeralAlignment(_dur, FontNumeralAlignment.Tabular);
         var times = new DockPanel { LastChildFill = false };
         DockPanel.SetDock(_dur, Dock.Right);
         times.Children.Add(_dur);
@@ -185,21 +196,22 @@ internal sealed class NowPlayingCard : Border
         Unloaded += (_, _) => { _timer.Stop(); Subscribe(false); };
     }
 
-    /// <summary>丸いボタン。bg が null なら、ふだんは透明（マウスを載せると薄く色が付く）。</summary>
-    private Border MakeButton(string glyph, out TextBlock g, double size, double glyphSize, Brush fg, Brush? bg, Action act)
+    /// <summary>丸いボタン（Tile ベースで押下時の沈み込み・滑らかなホバーを共通化）。</summary>
+    private Tile MakeButton(string glyph, out TextBlock g, double size, double glyphSize, Brush fg, Brush? bg, Action act)
     {
         g = UiKit.Glyph(glyph, glyphSize, fg);
         g.HorizontalAlignment = HorizontalAlignment.Center;
         g.VerticalAlignment = VerticalAlignment.Center;
-        var b = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), Background = bg ?? Brushes.Transparent, Child = g, Cursor = Cursors.Hand };
-        if (bg == null)
+        var b = new Tile
         {
-            b.MouseEnter += (_, _) => b.Background = _t.Hover;
-            b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
-        }
-        b.MouseLeftButtonUp += (_, e) =>
+            Width = size, Height = size, CornerRadius = new CornerRadius(size / 2),
+            RestBackground = bg,
+            RestBorderBrush = bg != null ? _t.ControlBorder : null,
+            IsAccent = bg != null,
+            Child = g,
+        };
+        b.Click += _ =>
         {
-            e.Handled = true;
             try { act(); } catch (Exception ex) { Log.Error("media control", ex); }
         };
         return b;
@@ -301,7 +313,7 @@ internal sealed class NowPlayingCard : Border
         _playhead.Margin = new Thickness(Math.Max(0, _waveHost.ActualWidth * f - 1), 0, 0, 0);
         int played = (int)Math.Round(f * WaveBars);
         if (played == _barsPlayed) return; // 色が変わる棒がなければ、塗り直さない
-        for (int i = 0; i < WaveBars; i++) _bars[i].Background = i < played ? _t.AccentBrush : Dim;
+        for (int i = 0; i < WaveBars; i++) _bars[i].Background = i < played ? _t.AccentBrush : _dim;
         _barsPlayed = played;
     }
 

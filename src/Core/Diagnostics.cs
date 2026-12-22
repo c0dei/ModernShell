@@ -113,19 +113,25 @@ public static class Diagnostics
         }
         AddText("diagnostics.txt", BuildReport(s));
         try { if (File.Exists(Settings.FilePath)) AddText("settings.json", File.ReadAllText(Settings.FilePath)); } catch { }
-        try
+        AddLogTail("modernshell.log", Log.PathName, "(no log yet: no errors have been recorded. For a detailed log, turn on \"Write a debug log\" in settings, reproduce the problem, and export again.)");
+        AddLogTail("modernshell.old.log", Log.PreviousPathName, null);
+
+        // ログの末尾（最大 1 MB）を入れる。missing: ファイルが無いときに代わりに書く内容（null なら何も入れない）
+        void AddLogTail(string name, string path, string? missing)
         {
-            var log = Path.Combine(Settings.Directory, "modernshell.log");
-            if (File.Exists(log))
+            try
             {
-                using var fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                long keep = Math.Min(fs.Length, 1_000_000);
-                fs.Seek(-keep, SeekOrigin.End);
-                using var r = new StreamReader(fs, Encoding.UTF8);
-                AddText("modernshell.log", r.ReadToEnd());
+                if (File.Exists(path))
+                {
+                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    long keep = Math.Min(fs.Length, 1_000_000);
+                    fs.Seek(-keep, SeekOrigin.End);
+                    using var r = new StreamReader(fs, Encoding.UTF8);
+                    AddText(name, r.ReadToEnd());
+                }
+                else if (missing != null) AddText(name, missing);
             }
-            else AddText("modernshell.log", "(no log: the debug log is off. Turn on \"Write a debug log\" in settings, reproduce the problem, and export again.)");
+            catch (Exception ex) { AddText(name, "(could not read the log: " + ex.Message + ")"); }
         }
-        catch (Exception ex) { AddText("modernshell.log", "(could not read the log: " + ex.Message + ")"); }
     }
 }

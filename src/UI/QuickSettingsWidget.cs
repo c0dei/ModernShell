@@ -57,10 +57,12 @@ public sealed class QuickSettingsBarWidget : BarWidget
         };
 
         var row = new StackPanel { Orientation = Vertical ? Orientation.Vertical : Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        Thickness gap = Vertical ? new Thickness(0, 5, 0, 0) : new Thickness(12, 0, 0, 0);
-        netGrid.Margin = gap; _vol.Margin = gap;
+        Thickness gap = Vertical ? new Thickness(0, 5, 0, 0) : new Thickness(10, 0, 0, 0);
+        // Bluetooth が非表示のときは余白ごと畳まれるよう、右/下にマージンを持たせる（Wi-Fi 側に左マージンを付けると非表示時に右へずれる）
+        _bt.Margin = Vertical ? new Thickness(0, 0, 0, 5) : new Thickness(0, 0, 10, 0);
+        netGrid.Margin = new Thickness(0);
+        _vol.Margin = gap;
         bar.Margin = Vertical ? new Thickness(0, 5, 0, 0) : new Thickness(8, 0, 0, 0);
-        _bt.Margin = new Thickness(0);
         row.Children.Add(_bt);
         row.Children.Add(netGrid);
         row.Children.Add(_vol);

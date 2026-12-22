@@ -23,7 +23,27 @@ public class Tile : Border
     private bool _pressed;
     private bool _selected;
     private bool _active;
+    private Brush? _restBackground;
+    private Brush? _restBorderBrush;
+    private SolidColorBrush? _animBg;
+    private ScaleTransform? _pressScale;
     public object? Payload { get; set; }
+    /// <summary>アクセント塗りボタンか。true のとき、ホバー・押下で背景色を灰色に置き換えず不透明度で反応する。</summary>
+    public bool IsAccent { get; set; }
+
+    /// <summary>通常時（非ホバー・非押下）の背景。ホバー解除時に透明へ戻さず、この色へ戻す。</summary>
+    public Brush? RestBackground
+    {
+        get => _restBackground;
+        set { _restBackground = value; Refresh(); }
+    }
+
+    /// <summary>通常時（非ホバー・非フォーカス）の枠線。ホバー解除時に透明へ戻さず、この枠線へ戻す。</summary>
+    public Brush? RestBorderBrush
+    {
+        get => _restBorderBrush;
+        set { _restBorderBrush = value; Refresh(); }
+    }
 
     public Tile()
     {
@@ -38,6 +58,11 @@ public class Tile : Border
     }
 
     public void PerformClick() => Click?.Invoke(this);
+
+    /// <summary>読み上げ用の見出し（中の文字の前に付けて読む。ウィジェットの名前など）。</summary>
+    public string? AccessibleLabel { get; set; }
+
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new TileAutomationPeer(this);
 
     /// <summary>キーボード選択中（検索結果の先頭など）。</summary>
     public bool IsSelected
@@ -99,8 +124,84 @@ public class Tile : Border
     public void Refresh()
     {
         var t = Theme.Current;
-        Background = _pressed ? t.Pressed : (IsMouseOver || _selected || _active || IsKeyboardFocused) ? t.Hover : Brushes.Transparent;
-        BorderBrush = _active ? new SolidColorBrush(Color.FromArgb(0xC0, t.Accent.R, t.Accent.G, t.Accent.B)) : IsKeyboardFocused ? t.Stroke : Brushes.Transparent;
+        bool hot = IsMouseOver || _selected || _active || IsKeyboardFocused;
+        var targetBg = IsAccent ? (_restBackground ?? t.AccentBrush) : _pressed ? t.Pressed : hot ? t.Hover : _restBackground ?? Brushes.Transparent;
+        if (IsAccent) Opacity = _pressed ? 0.78 : hot ? 0.88 : 1.0;
+
+        if (_active)
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xC0, t.Accent.R, t.Accent.G, t.Accent.B));
+        else if (IsKeyboardFocused)
+            BorderBrush = t.Stroke;
+        else if (IsMouseOver && _restBorderBrush == null && !t.IsHighContrast)
+            // Fluent Light: ホバー中のタイルに控えめな光の輪郭を添える
+            BorderBrush = new SolidColorBrush(t.IsDark ? Color.FromArgb(0x22, 255, 255, 255) : Color.FromArgb(0x18, 0, 0, 0));
+        else
+            BorderBrush = _restBorderBrush ?? Brushes.Transparent;
+
+        ApplyBackground(targetBg, hot);
+        ApplyPressScale();
+    }
+
+    private void ApplyBackground(Brush target, bool hot)
+    {
+        bool animate = IsLoaded && Anim.SystemEnabled && !Anim.LightMode && !Theme.Current.IsHighContrast;
+        if (!animate || target is not SolidColorBrush sb)
+        {
+            _animBg?.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            Background = target;
+            return;
+        }
+        var to = sb.Color;
+        Color from;
+        if (Background is SolidColorBrush cur && cur.Color.A > 0)
+        {
+            from = cur.Color;
+        }
+        else
+        {
+            // 透明からの補間時は、黒ずみや白濁りを防ぐため目標色の RGB (A=0) から始める
+            from = Color.FromArgb(0, to.R, to.G, to.B);
+        }
+        if (to.A == 0 && from.A > 0) to = Color.FromArgb(0, from.R, from.G, from.B);
+
+        if (_animBg == null || !ReferenceEquals(Background, _animBg))
+        {
+            _animBg = new SolidColorBrush(from);
+            Background = _animBg;
+        }
+        if (from == to) return;
+        int ms = _pressed ? 40 : hot ? 90 : 140;
+        var anim = new ColorAnimation(from, to, Anim.Fixed(ms))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        _animBg.BeginAnimation(SolidColorBrush.ColorProperty, anim);
+    }
+
+    private void ApplyPressScale()
+    {
+        if (Child is not FrameworkElement el) return;
+        // LiveReorder は Tile 自身を、MagnifyEngine は内側の icon を動かすため、Child へのスケールは競合しない
+        if (_pressScale == null)
+        {
+            if (el.RenderTransform != null && !el.RenderTransform.Value.IsIdentity) return;
+            _pressScale = new ScaleTransform(1, 1);
+            el.RenderTransformOrigin = new Point(0.5, 0.5);
+            el.RenderTransform = _pressScale;
+        }
+        double dim = Math.Max(ActualWidth, ActualHeight);
+        double dip = _pressed && dim > 0 ? 1.0 - Math.Clamp(2.8 / dim, 0.015, 0.065) : 1.0;
+        if (!IsLoaded || !Anim.SystemEnabled || Anim.LightMode)
+        {
+            _pressScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _pressScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _pressScale.ScaleX = _pressScale.ScaleY = dip;
+            return;
+        }
+        var dur = Anim.Fixed(_pressed ? 70 : 150);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        _pressScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(dip, dur) { EasingFunction = ease });
+        _pressScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(dip, dur) { EasingFunction = ease });
     }
 }
 
@@ -177,8 +278,8 @@ public static class UiKit
         var tt = new TranslateTransform(0, fromY);
         el.RenderTransform = tt;
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease });
-        el.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease });
+        tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, 0, Anim.Fixed(ms)) { EasingFunction = ease });
+        el.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, Anim.Fixed(ms)) { EasingFunction = ease });
     }
 }
 
@@ -251,14 +352,15 @@ public static class Flyout
             }
             // 文字サイズは設定の「メニューの文字サイズ」（1 段目もサブメニューも同じ）。行の高さもそれに合わせる
             double fs = Math.Clamp(Settings.Current?.MenuFontSize ?? 14, 10, 20);
-            double pad = Math.Round(fs * 0.55);
+            double pad = Math.Round(fs * 0.45);
+            var fg = spec.Danger ? t.DangerBrush : null;
             var row = new Grid { Margin = new Thickness(fs - 2, pad, fs + 6, pad) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fs * 2) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            FrameworkElement g = spec.Icon != null ? UiKit.Icon(spec.Icon, fs + 2) : UiKit.Glyph(spec.Glyph, fs);
+            FrameworkElement g = spec.Icon != null ? UiKit.Icon(spec.Icon, fs + 2) : UiKit.Glyph(spec.Glyph, fs, fg);
             g.HorizontalAlignment = HorizontalAlignment.Left;
             row.Children.Add(g);
-            var l = UiKit.Label(spec.Text, fs, null, spec.IsDefault ? FontWeights.SemiBold : FontWeights.Normal);
+            var l = UiKit.Label(spec.Text, fs, fg, spec.IsDefault ? FontWeights.SemiBold : FontWeights.Normal);
             Grid.SetColumn(l, 1);
             row.Children.Add(l);
             if (spec.Children != null)

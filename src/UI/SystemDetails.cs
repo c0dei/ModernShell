@@ -54,8 +54,7 @@ public sealed class SystemDetailsView : Border
 
         var body = new StackPanel();
         Child = body;
-        body.Children.Add(UiKit.Label(L.T("システム"), 13, _t.TextSecondary, FontWeights.SemiBold));
-        ((TextBlock)body.Children[0]).Margin = new Thickness(4, 2, 0, 8);
+        body.Children.Add(PopupKit.Header(L.T("システム"), margin: new Thickness(4, 2, 4, 8)));
 
         var accent = (_t.AccentBrush as SolidColorBrush)?.Color ?? Color.FromRgb(0x8C, 0x9E, 0xFF);
         _cpu = new MetricCard(_t, "M9,7 h6 a2,2 0 0 1 2,2 v6 a2,2 0 0 1 -2,2 h-6 a2,2 0 0 1 -2,-2 v-6 a2,2 0 0 1 2,-2 z M10.5,10.5 h3 v3 h-3 z M10,3 v2.5 M14,3 v2.5 M10,18.5 v2.5 M14,18.5 v2.5 M3,10 h2.5 M3,14 h2.5 M18.5,10 h2.5 M18.5,14 h2.5",
@@ -71,22 +70,7 @@ public sealed class SystemDetailsView : Border
         _warn.TextTrimming = TextTrimming.None;
         _mem.Footer.Children.Add(_warn);
 
-        var tm = new Tile { Padding = new Thickness(10, 9, 10, 9), Margin = new Thickness(0, 8, 0, 0) };
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(UiKit.Glyph("", 15, _t.TextSecondary));
-        var txt = UiKit.Label(L.T("タスク マネージャーを開く"), 13);
-        txt.Margin = new Thickness(12, 0, 0, 0);
-        Grid.SetColumn(txt, 1);
-        row.Children.Add(txt);
-        var chev = UiKit.Glyph("", 11, _t.TextSecondary);
-        Grid.SetColumn(chev, 2);
-        row.Children.Add(chev);
-        tm.Child = row;
-        tm.Click += _ => SystemActions.OpenTaskManager();
-        body.Children.Add(tm);
+        body.Children.Add(PopupKit.FooterLink("", L.T("タスク マネージャーを開く"), SystemActions.OpenTaskManager));
 
         _stats.CpuPercent();
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => Refresh(), Dispatcher);
@@ -145,6 +129,7 @@ public sealed class SystemDetailsView : Border
             _iconTile = new Border { Width = 44, Height = 44, CornerRadius = t.Corner(12), Child = _icon };
             _sub = UiKit.Label("", 12, t.TextSecondary);
             _value = UiKit.Label("0", 34, t.Text, FontWeights.SemiBold);
+            Typography.SetNumeralAlignment(_value, FontNumeralAlignment.Tabular);
             _unit = UiKit.Label("%", 16, t.TextSecondary);
             _unit.Margin = new Thickness(1, 8, 0, 0);
 
@@ -179,7 +164,7 @@ public sealed class SystemDetailsView : Border
             body.Children.Add(graphBox);
             body.Children.Add(_stats);
             body.Children.Add(Footer);
-            Root = new Border { Background = t.Surface, CornerRadius = t.Corner(14), Padding = new Thickness(14, 14, 14, 14), Child = body };
+            Root = PopupKit.Card(body, new Thickness(14), 10);
             _track.SizeChanged += (_, _) => SetBarWidth();
             Set(0, color, "", new List<double>(), Array.Empty<(string, string)>());
         }

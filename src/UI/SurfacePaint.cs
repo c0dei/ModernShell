@@ -65,7 +65,7 @@ public static class SurfacePaint
     /// 透過・ぼかしでも、クリックが裏へ抜けないようにごく薄く色を残す。
     /// </summary>
     /// <summary>設定の「タスクバーの背景に重ねる色」。テーマ色のとき（既定）は null。バーとそこから開くポップアップで共通。</summary>
-    public static Color? TaskbarTintColor(Settings s) => s.TaskbarTint switch
+    public static Color? TaskbarTintColor(Settings s) => Theme.Current.IsHighContrast ? null : s.TaskbarTint switch
     {
         BarTintMode.Accent => Theme.Current.Accent,
         BarTintMode.Custom => Theme.ParseColor(s.TaskbarCustomColor),
@@ -129,9 +129,39 @@ public static class SurfacePaint
         catch (Exception ex) { Log.Error("rounded mask", ex); return null; }
     }
 
+    private static ImageBrush? _noiseBrush;
+
+    /// <summary>Fluent 2 Acrylic 風のすりガラス質感のための微細ノイズブラシ（1 回だけ生成して使い回す）。</summary>
+    private static ImageBrush NoiseBrush()
+    {
+        if (_noiseBrush != null) return _noiseBrush;
+        const int sz = 128;
+        var px = new byte[sz * sz * 4];
+        uint seed = 0x5A17C0DE;
+        for (int i = 0; i < px.Length; i += 4)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            byte v = (byte)(seed >> 24);
+            px[i] = v; px[i + 1] = v; px[i + 2] = v;
+            px[i + 3] = 255; // 不透明グレースケールにし、重ねる側（Border.Opacity）で 2% 程度に抑える
+        }
+        var bmp = BitmapSource.Create(sz, sz, 96, 96, PixelFormats.Pbgra32, null, px, sz * 4);
+        bmp.Freeze();
+        var b = new ImageBrush(bmp)
+        {
+            TileMode = TileMode.Tile,
+            ViewportUnits = BrushMappingMode.Absolute,
+            Viewport = new Rect(0, 0, sz, sz),
+            Stretch = Stretch.None,
+        };
+        b.Freeze();
+        return _noiseBrush = b;
+    }
+
     public static Painted Wrap(FrameworkElement content, SurfaceStyle style, int opacity, CornerRadius corner, bool border = true, bool shadow = false, Color? tintColor = null)
     {
         var t = Theme.Current;
+        if (t.IsHighContrast) { style = SurfaceStyle.Solid; tintColor = null; } // 透過やぼかしは文字を読みにくくするので使わない
         var c = tintColor ?? t.SolidColor;
         byte alpha = (byte)Math.Max(1, Math.Round(Math.Clamp(opacity, 0, 100) / 100.0 * 255));
         var tint = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
@@ -166,9 +196,14 @@ public static class SurfacePaint
         if (!rounded)
         {
             // 角が丸くない（画面端に密着した帯など）: 切り抜きは要らない
-            var plain = new Border { Background = background, BorderBrush = border ? t.Stroke : null, BorderThickness = new Thickness(edge) };
+            var plain = new Border { Background = background, BorderBrush = border ? t.SurfaceBorder : null, BorderThickness = new Thickness(edge) };
             if (blur != null) plain.Child = new Border { Background = blur, Child = new Border { Background = tint } };
             root.Children.Add(plain);
+            if (style != SurfaceStyle.Solid && !t.IsHighContrast)
+            {
+                root.Children.Add(new Border { Background = NoiseBrush(), Opacity = 0.022, IsHitTestVisible = false });
+                root.Children.Add(new Border { Background = t.SurfaceSheen, IsHitTestVisible = false });
+            }
             root.Children.Add(host);
         }
         else
@@ -177,15 +212,21 @@ public static class SurfacePaint
             // 角丸の形（塗り・縁取りの輪）を 4 倍の大きさで描いて縮めたマスク画像で、背景と縁取りを切り抜く（縁の濃淡の段階が増えて、なめらかになる）
             var fill = new Border { Background = background };
             if (blur != null) fill.Child = new Border { Background = blur, Child = new Border { Background = tint } };
+            var fillHost = new Grid { Children = { fill } };
+            if (style != SurfaceStyle.Solid && !t.IsHighContrast)
+            {
+                fillHost.Children.Add(new Border { Background = NoiseBrush(), Opacity = 0.022, IsHitTestVisible = false });
+                fillHost.Children.Add(new Border { Background = t.SurfaceSheen, IsHitTestVisible = false });
+            }
             var fillMask = new ImageBrush { Stretch = Stretch.Fill };
-            fill.OpacityMask = fillMask;
-            root.Children.Add(fill);
+            fillHost.OpacityMask = fillMask;
+            root.Children.Add(fillHost);
 
             ImageBrush? ringMask = null;
             if (border)
             {
                 ringMask = new ImageBrush { Stretch = Stretch.Fill };
-                root.Children.Add(new Border { Background = t.Stroke, OpacityMask = ringMask, IsHitTestVisible = false });
+                root.Children.Add(new Border { Background = t.SurfaceBorder, OpacityMask = ringMask, IsHitTestVisible = false });
             }
             root.Children.Add(host);
 
@@ -205,7 +246,7 @@ public static class SurfacePaint
         // 影: Windows のメニューと同じく、周りに薄く広がる影で手前に浮いて見せる。
         // 透過・ぼかしの背景の下に塗りつぶしを置くと透けて見えてしまうので、背景の外側だけにグラデーションで描く
         // （辺は直線のグラデーション、角は円形のグラデーション）。ぼかし効果（DropShadowEffect）は CPU で描くと重いので使わない
-        var shadowHost = BuildShadow(corner.TopLeft, t.IsDark ? 0.30 : 0.14);
+        var shadowHost = BuildShadow(corner.TopLeft, t.IsDark ? 0.36 : 0.18);
         root.Margin = new Thickness(ShadowPad);
         var outer = new Grid();
         outer.Children.Add(shadowHost);
@@ -265,6 +306,13 @@ public static class SurfacePaint
             };
             Add(new Border { Background = brush }, row, col);
         }
+        // 上からの光に合わせた自然な立体感: 上辺の影を軽く、下辺の影をしっかり出す（全体マスクなので角と辺の継ぎ目が出ない）
+        var dir = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        dir.GradientStops.Add(new GradientStop(Color.FromArgb(0x88, 0, 0, 0), 0));
+        dir.GradientStops.Add(new GradientStop(Color.FromArgb(0xD8, 0, 0, 0), 0.55));
+        dir.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0, 0, 0), 1));
+        dir.Freeze();
+        g.OpacityMask = dir;
         return g;
     }
 }

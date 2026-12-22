@@ -64,8 +64,52 @@ internal abstract class MetricCell
     {
         var t = UiKit.Label(text, size, fg ?? T.Text, weight);
         t.TextTrimming = TextTrimming.None;
+        // 数字の幅をそろえる（値が変わるたびに、文字の幅が細かく変わらないように）
+        System.Windows.Documents.Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
         return t;
     }
+
+    /// <summary>
+    /// 値の桁数でウィジェットの幅が変わらないよう、<paramref name="widest"/>（いちばん広くなる内容）を見えないまま重ねて、
+    /// その幅を確保する。
+    /// </summary>
+    protected static Grid Reserve(FrameworkElement content, params FrameworkElement[] widest)
+    {
+        var g = new Grid { Children = { content } };
+        foreach (var w in widest)
+        {
+            w.Visibility = Visibility.Hidden;
+            g.Children.Add(w);
+        }
+        return g;
+    }
+
+    /// <summary>
+    /// <paramref name="pattern"/> の "0" を、0〜9 のそれぞれに置き換えた形。数字の幅はフォントによって違うので、全部を確保の対象にする。
+    /// </summary>
+    private static IEnumerable<string> AllDigits(string pattern) => Enumerable.Range(0, 10).Select(d => pattern.Replace('0', (char)('0' + d)));
+
+    /// <summary>百分率の数値のいちばん広い形（3 桁と "%"）。単位の余白は <paramref name="unitMargin"/> に合わせる。</summary>
+    protected FrameworkElement[] WidestPercent(Thickness unitMargin) => AllDigits("000").Select(digits =>
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(Txt(digits, 13, T.Text, FontWeights.SemiBold));
+        var unit = Txt("%", 10);
+        unit.Margin = unitMargin;
+        row.Children.Add(unit);
+        return (FrameworkElement)row;
+    }).ToArray();
+
+    /// <summary>通信速度の数値のいちばん広い形（"99.9" のような 4 文字。<see cref="ModernShell.Core.NetSpeed.Format"/>）。</summary>
+    protected FrameworkElement[] WidestSpeed() => AllDigits("00.0").Select(v => (FrameworkElement)Txt(v, 13, T.Text, FontWeights.SemiBold)).ToArray();
+
+    /// <summary>受信と送信で共有する単位の表示。Kb/s・Mb/s・Gb/s のどれでも、幅が変わらないようにする。</summary>
+    public static Grid ReserveSpeedUnit(TextBlock unit) => Reserve(unit, new[] { "Kb/s", "Mb/s", "Gb/s" }.Select(u =>
+    {
+        var t = UiKit.Label(u, unit.FontSize, unit.Foreground);
+        t.TextTrimming = TextTrimming.None;
+        return (FrameworkElement)t;
+    }).ToArray());
 
     /// <summary>名前（アイコンがあればアイコン、なければ文字）。</summary>
     protected FrameworkElement NameLabel(double size, Brush? fg = null)
@@ -137,18 +181,9 @@ internal sealed class VBarCell : MetricCell
         _unit.Margin = new Thickness(1, 0, 0, 1);
         var valRow = new StackPanel { Orientation = Orientation.Horizontal };
         valRow.Children.Add(_val);
-        valRow.Children.Add(_unit);
-        var value = new Grid { Children = { valRow } };
-        if (showUnit)
-        {
-            // 桁数（5% と 55% と 100%）でウィジェットの幅が変わらないよう、3 桁分の幅を見えない行で確保する
-            var widest = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Hidden };
-            widest.Children.Add(Txt("000", 13, T.Text, FontWeights.SemiBold));
-            var unit = Txt("%", 10);
-            unit.Margin = _unit.Margin;
-            widest.Children.Add(unit);
-            value.Children.Add(widest);
-        }
+        if (showUnit) valRow.Children.Add(_unit); // 出さないときは入れない（余白の分だけ、確保した幅からはみ出さないように）
+        // CPU・メモリは 5% 〜 100%。通信速度は単位を出さない
+        var value = Reserve(valRow, showUnit ? WidestPercent(_unit.Margin) : WidestSpeed());
         var col = new StackPanel { Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         col.Children.Add(NameLabel(10));
         col.Children.Add(value);
@@ -339,7 +374,7 @@ internal sealed class TileCell : MetricCell
     }
 }
 
-/// <summary>「受信 12.4」のように、文字のラベルと、色付きの数値だけ。</summary>
+/// <summary>「受信 12.4」のように、文字のラベルと、色付きの数値だけ（通信速度）。数値は右寄せで、桁数が変わっても幅を変えない。</summary>
 internal sealed class LabelValueCell : MetricCell
 {
     private readonly TextBlock _val;
@@ -349,9 +384,10 @@ internal sealed class LabelValueCell : MetricCell
         var name = Txt(spec.Label, 12, T.TextSecondary);
         name.Margin = new Thickness(0, 0, 4, 0);
         _val = Txt("0", 13, new SolidColorBrush(spec.Base), FontWeights.SemiBold);
+        _val.TextAlignment = TextAlignment.Right;
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(name);
-        row.Children.Add(_val);
+        row.Children.Add(Reserve(_val, WidestSpeed()));
         Root = row;
     }
 
@@ -367,7 +403,8 @@ internal sealed class TextCell : MetricCell
 
     /// <param name="withUnit">数値のあとに単位を付ける。</param>
     /// <param name="stacked">縦に積む（通信速度の 2 段表示）。</param>
-    public TextCell(MetricSpec spec, bool withUnit, bool stacked, bool showName) : base(spec)
+    /// <param name="percent">値は百分率（CPU・メモリ）。桁数が変わっても幅を変えない。</param>
+    public TextCell(MetricSpec spec, bool withUnit, bool stacked, bool showName, bool percent = false) : base(spec)
     {
         Stacked = stacked;
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = stacked ? new Thickness(0, 1, 0, 1) : new Thickness(0) };
@@ -394,8 +431,10 @@ internal sealed class TextCell : MetricCell
         _unit = Txt("", 10, T.TextSecondary);
         _unit.VerticalAlignment = VerticalAlignment.Bottom;
         _unit.Margin = new Thickness(2, 0, 0, 1);
-        row.Children.Add(_val);
-        if (withUnit) row.Children.Add(_unit);
+        var valRow = new StackPanel { Orientation = Orientation.Horizontal };
+        valRow.Children.Add(_val);
+        if (withUnit) valRow.Children.Add(_unit);
+        row.Children.Add(percent ? Reserve(valRow, WidestPercent(_unit.Margin)) : valRow);
         _withUnit = withUnit;
         Root = row;
     }

@@ -91,17 +91,19 @@ public sealed partial class TaskbarController
         glyph.VerticalAlignment = VerticalAlignment.Center;
         var content = new Grid();
         content.Children.Add(glyph);
-        if (running) content.Children.Add(RunIndicator(t, windows.Count, active, flashing));
+        if (running) content.Children.Add(RunIndicator(t, FolderPrefix + f.Id, windows.Count, active, flashing));
 
+        Brush? restBg = active ? t.Hover : flashing && !t.IsHighContrast ? new SolidColorBrush(Color.FromArgb(0x20, 0xF7, 0xA4, 0x00)) : null;
+        Brush? restBorder = active ? t.ControlBorder : flashing && !t.IsHighContrast ? new SolidColorBrush(Color.FromArgb(0x66, 0xF7, 0xA4, 0x00)) : null;
         var tile = new Tile
         {
             Margin = Gap, Child = content,
-            Background = active ? t.Hover : Brushes.Transparent,
+            RestBackground = restBg,
+            RestBorderBrush = restBorder,
             ToolTip = L.F("{0}（{1} 個）", f.Name, members.Count),
         };
         if (Vertical) { tile.Width = TileSize.Width; tile.Height = TileSize.Height; }
         else { tile.MinWidth = TileSize.Width; tile.Height = TileSize.Height; }
-        tile.MouseLeave += (_, _) => { if (active) tile.Background = t.Hover; };
         if (_settings.MagnifyOnHover && !Anim.LightMode) AddMagnify(tile, glyph);
         tile.PreviewMouseDown += (_, _) => _preview.Cancel();
         tile.Click += _ => OpenFolder(tile, f, edit: false);

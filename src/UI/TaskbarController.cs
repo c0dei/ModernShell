@@ -441,18 +441,19 @@ public sealed partial class TaskbarController : IDisposable
 
     private void Place(Grid g, FrameworkElement e, int slot, Alignment a)
     {
+        double pad = _settings.TaskbarPill ? Math.Max(14, Math.Round(_settings.TaskbarHeight * 0.34)) : 8;
         if (Vertical)
         {
             e.VerticalAlignment = a switch { Alignment.Start => VerticalAlignment.Top, Alignment.End => VerticalAlignment.Bottom, _ => VerticalAlignment.Center };
             e.HorizontalAlignment = HorizontalAlignment.Center;
-            e.Margin = new Thickness(0, 8, 0, 8);
+            e.Margin = new Thickness(0, a == Alignment.Start ? pad : 8, 0, a == Alignment.End ? pad : 8);
             Grid.SetRow(e, slot);
         }
         else
         {
             e.HorizontalAlignment = a switch { Alignment.Start => HorizontalAlignment.Left, Alignment.End => HorizontalAlignment.Right, _ => HorizontalAlignment.Center };
             e.VerticalAlignment = VerticalAlignment.Center;
-            e.Margin = new Thickness(8, 0, 8, 0);
+            e.Margin = new Thickness(a == Alignment.Start ? pad : 8, 0, a == Alignment.End ? pad : 8, 0);
             Grid.SetColumn(e, slot);
         }
         g.Children.Add(e);
@@ -476,16 +477,18 @@ public sealed partial class TaskbarController : IDisposable
 
     private FrameworkElement Island(FrameworkElement content)
     {
-        // 島の両端に少し余白を取り、右クリック（タスク マネージャー等）できる場所を確保する
+        // 島の両端に少し余白を取り、右クリック（タスク マネージャー等）できる場所を確保する。
+        // ピル型（両端が半円）のときは、端のウィジェットカードの角が丸みに切り抜かれないよう余白を広げる
+        double pad = _settings.TaskbarPill ? Math.Max(14, Math.Round(_settings.TaskbarHeight * 0.34)) : 8;
         if (Vertical)
         {
             content.HorizontalAlignment = HorizontalAlignment.Center;
-            content.Margin = new Thickness(0, 8, 0, 8);
+            content.Margin = new Thickness(0, pad, 0, pad);
         }
         else
         {
             content.VerticalAlignment = VerticalAlignment.Center;
-            content.Margin = new Thickness(8, 0, 8, 0);
+            content.Margin = new Thickness(pad, 0, pad, 0);
         }
         return content;
     }
@@ -501,14 +504,18 @@ public sealed partial class TaskbarController : IDisposable
         {
             if (e.Handled) return;
             e.Handled = true;
-            var popup = Flyout.Show(s, new[]
+            var items = new List<MenuItemSpec>
             {
-                new MenuItemSpec("\uE9D9", L.T("タスク マネージャー"), SystemActions.OpenTaskManager),
-                new MenuItemSpec("", L.T("ウィジェットを追加"), () => { }) { Children = WidgetToggleMenu },
-                new MenuItemSpec("", L.T("フォルダーを追加"), AddFolder),
+                new("\uE9D9", L.T("タスク マネージャー"), SystemActions.OpenTaskManager),
+                new("", L.T("ウィジェットを追加"), () => { }) { Children = WidgetToggleMenu },
+                new("", L.T("フォルダーを追加"), AddFolder),
                 MenuItemSpec.Separator,
-                new MenuItemSpec("\uE713", L.T("タスクバーの設定"), () => OpenSettingsRequested?.Invoke()),
-            }, FlyoutPlacement);
+                new("\uE713", L.T("タスクバーの設定"), () => OpenSettingsRequested?.Invoke()),
+            };
+            // 新しい版が見つかっている間は、ここからもダウンロード ページを開ける
+            if (UpdateCheck.Available is { } release)
+                items.Add(new("\uE896", L.F("新しい版 {0} のダウンロード ページを開く", release.Version), () => OpenPath(release.Url)));
+            var popup = Flyout.Show(s, items, FlyoutPlacement);
             FluentSurface.PlaceAligned(popup, s, Edge, _settings.BarMenuAlign, at: e.GetPosition(s));
         };
         s.ContentSizeChanged += Arrange;
@@ -591,6 +598,9 @@ public sealed partial class TaskbarController : IDisposable
         var r = _reservation.Rect;
         bool bottomMost = _reservation.IsFullscreenAppActive; // 全画面アプリ中は最前面をやめる
         var (acrossDip, alongDip) = Margins;
+        // アイランド型: 左右の島の幅を先に把握し、中央（または左）の島が隣の島と重ならないようにずらす・上限幅を設ける
+        BarSurface? leftIsland = _surfaces.FirstOrDefault(x => x.IsLoaded && x.Placement == BarSurface.Anchor.Left);
+        BarSurface? rightIsland = _surfaces.FirstOrDefault(x => x.IsLoaded && x.Placement == BarSurface.Anchor.Right);
         foreach (var s in _surfaces)
         {
             if (!s.IsLoaded) continue;
@@ -610,28 +620,64 @@ public sealed partial class TaskbarController : IDisposable
                 else s.MoveTo(r.Left + along, IsTop ? r.Top + across : r.Bottom - across - thick, r.Width - along * 2, thick, bottomMost);
                 continue;
             }
-            var (w, h) = s.PixelSize;
+            int gapPx = (int)Math.Round(8 * s.Scale);
+            int insetPx = (int)Math.Round(s.Inset * s.Scale);
+            static int VisW(BarSurface b) => Math.Max(1, b.PixelSize.w - (int)Math.Round(b.Inset * b.Scale) * 2);
+            static int VisH(BarSurface b) => Math.Max(1, b.PixelSize.h - (int)Math.Round(b.Inset * b.Scale) * 2);
+            int vw = VisW(s), vh = VisH(s);
             if (Vertical)
             {
-                int x = Edge == TaskbarEdge.Left ? r.Left + across : r.Right - across - w;
-                int y = s.Placement switch
+                int start0 = r.Top + along, end0 = r.Bottom - along;
+                int x = Edge == TaskbarEdge.Left ? r.Left + across : r.Right - across - vw;
+                int y;
+                if (s.Placement == BarSurface.Anchor.Left)
                 {
-                    BarSurface.Anchor.Left => r.Top + along,
-                    BarSurface.Anchor.Right => r.Bottom - along - h,
-                    _ => r.Top + (r.Height - h) / 2,
-                };
-                s.MoveTo(x, y, bottomMost: bottomMost);
+                    y = start0;
+                    if (rightIsland != null && _surfaces.All(v => v.Placement != BarSurface.Anchor.Center))
+                    {
+                        double limit = Math.Max(48, Math.Floor((end0 - VisH(rightIsland) - gapPx - start0) / s.Scale)) + s.Inset * 2;
+                        if (Math.Abs(s.MaxHeight - limit) > 1) s.MaxHeight = limit;
+                    }
+                }
+                else if (s.Placement == BarSurface.Anchor.Right) y = end0 - vh;
+                else
+                {
+                    int minY = leftIsland != null ? start0 + VisH(leftIsland) + gapPx : start0;
+                    int maxEndY = rightIsland != null ? end0 - VisH(rightIsland) - gapPx : end0;
+                    int avail = Math.Max(48, maxEndY - minY);
+                    double limit = Math.Max(48, Math.Floor(avail / s.Scale)) + s.Inset * 2;
+                    if (Math.Abs(s.MaxHeight - limit) > 1) s.MaxHeight = limit;
+                    int ideal = r.Top + (r.Height - vh) / 2;
+                    y = vh <= avail ? Math.Clamp(ideal, minY, maxEndY - vh) : minY;
+                }
+                s.MoveTo(x - insetPx, y - insetPx, bottomMost: bottomMost);
             }
             else
             {
-                int y = IsTop ? r.Top + across : r.Bottom - across - h;
-                int x = s.Placement switch
+                int start0 = r.Left + along, end0 = r.Right - along;
+                int y = IsTop ? r.Top + across : r.Bottom - across - vh;
+                int x;
+                if (s.Placement == BarSurface.Anchor.Left)
                 {
-                    BarSurface.Anchor.Left => r.Left + along,
-                    BarSurface.Anchor.Right => r.Right - along - w,
-                    _ => r.Left + (r.Width - w) / 2,
-                };
-                s.MoveTo(x, y, bottomMost: bottomMost);
+                    x = start0;
+                    if (rightIsland != null && _surfaces.All(v => v.Placement != BarSurface.Anchor.Center))
+                    {
+                        double limit = Math.Max(48, Math.Floor((end0 - VisW(rightIsland) - gapPx - start0) / s.Scale)) + s.Inset * 2;
+                        if (Math.Abs(s.MaxWidth - limit) > 1) s.MaxWidth = limit;
+                    }
+                }
+                else if (s.Placement == BarSurface.Anchor.Right) x = end0 - vw;
+                else
+                {
+                    int minX = leftIsland != null ? start0 + VisW(leftIsland) + gapPx : start0;
+                    int maxEndX = rightIsland != null ? end0 - VisW(rightIsland) - gapPx : end0;
+                    int avail = Math.Max(48, maxEndX - minX);
+                    double limit = Math.Max(48, Math.Floor(avail / s.Scale)) + s.Inset * 2;
+                    if (Math.Abs(s.MaxWidth - limit) > 1) s.MaxWidth = limit;
+                    int ideal = r.Left + (r.Width - vw) / 2;
+                    x = vw <= avail ? Math.Clamp(ideal, minX, maxEndX - vw) : minX;
+                }
+                s.MoveTo(x - insetPx, y - insetPx, bottomMost: bottomMost);
             }
         }
         UpdateTrayHostData();

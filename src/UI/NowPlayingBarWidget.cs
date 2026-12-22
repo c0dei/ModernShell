@@ -23,7 +23,7 @@ public sealed class NowPlayingBarWidget : BarWidget
 {
     public override string Id => "nowplaying";
 
-    private Border? _cover, _fill, _underline, _playBtn, _film;
+    private Border? _cover, _fill, _underline, _playBtn, _film, _tintLayer;
     private TextBlock? _playGlyph;
     private Border[]? _bars;
     // 波線の再生位置（Line のときは使わない）
@@ -62,6 +62,7 @@ public sealed class NowPlayingBarWidget : BarWidget
 
         public Marquee(double width, double size, Brush fg, FontWeight weight, bool scroll)
         {
+            scroll &= Anim.SystemEnabled; // Windows でアニメーションがオフなら、流さずに「…」で省略する
             _scroll = scroll;
             _tb = UiKit.Label("Ag", size, fg, weight);
             _tb.TextTrimming = scroll ? TextTrimming.None : TextTrimming.CharacterEllipsis; // スクロールしないときは「…」で省略
@@ -125,19 +126,20 @@ public sealed class NowPlayingBarWidget : BarWidget
 
         // バーの高さに合わせる。低いバーでは、下線の分の余白をとり、サムネイルを小さくし、曲名とアーティストを 1 行にする
         bool underline = !Vertical && _showProgress;
+        bool isWaveProgress = underline && s.NowPlayingProgressStyle == NowPlayingProgressStyle.Wave;
         double lineH = TileH < 40 ? 2 : 3;                  // 直線の太さ
-        // 波線の高さ: サムネイルの下に残る余白（中身は下に 3px 空けて縦中央に置く）いっぱいまで。8px を上限、6px を下限にする
-        double waveH = Math.Clamp(Math.Floor((TileH - 3 - Math.Clamp(Math.Round(TileH * 0.67), 18, 32)) / 2 + 3), 6, 8);
-        double reserve = underline ? waveH + 3 : 0;         // 下線のために、中身の下に空ける高さ
-        double room = Vertical ? 0 : TileH - reserve;       // 中身に使える高さ
+        // 波線の高さ: 6px を下限、7px を上限にしてテキストと重ならない余白を確保する
+        double waveH = TileH < 40 ? 6 : 7;
+        double reserve = underline ? (isWaveProgress ? waveH + 1 : lineH + 2) : 0; // 下線のために、中身の下に空ける高さ
+        double room = Vertical ? 0 : Math.Max(18, TileH - reserve);       // 中身に使える高さ
         _singleLine = !Vertical && TileH < 32;              // デザインの 32px 以上（バー高さの設定 38px 以上）は 2 行。それより低いと 1 行
 
-        // サムネイル（読めるまで・無いときは音符）。標準の形は、バーの高さいっぱいの正方形。波形は、その中（下寄り）に重ねる
+        // サムネイル（読めるまで・無いときは音符）。標準の形は、下線の上の余白に収まる正方形。波形は、その中（下寄り）に重ねる
         FrameworkElement lead;
         double coverSize;       // サムネイルの大きさ（波形の棒の高さの目安）
         Grid coverHost;
         {
-            double cs = Vertical ? Math.Min(32, Math.Max(24, TileH - 12)) : Math.Clamp(Math.Round(TileH * 0.67), 18, 32); // バーの高さの約 2/3（48px のバーで 32px）
+            double cs = Vertical ? Math.Min(32, Math.Max(24, TileH - 12)) : Math.Clamp(Math.Round(room * 0.84), 18, 30);
             coverSize = cs;
             _cover = new Border { Width = cs, Height = cs, CornerRadius = T.Corner(cs < 28 ? 4 : 6), Background = T.Hover, Child = Note(), ClipToBounds = true };
             coverHost = new Grid { Width = cs, Height = cs, VerticalAlignment = VerticalAlignment.Center };
@@ -145,23 +147,24 @@ public sealed class NowPlayingBarWidget : BarWidget
             lead = coverHost;
         }
 
-        // 標準の形は、左右 6px の余白で幅いっぱいに。下線の分だけ、中身を上げる
+        // 標準の形は、左右 6px の余白で幅いっぱいに。下線・波線の高さぶん中身を上げて重なりを防ぐ
         var row = new StackPanel
         {
             Orientation = Vertical ? Orientation.Vertical : Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = Vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left, Margin = Vertical ? new Thickness(0) : new Thickness(6, 0, 6, underline ? 3 : 0),
+            HorizontalAlignment = Vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left, Margin = Vertical ? new Thickness(0) : new Thickness(6, 0, 6, reserve),
         };
         row.Children.Add(lead);
 
-        double pb = Vertical ? Math.Clamp(coverSize - 4, 20, 28) : Math.Clamp(Math.Round(TileH * 0.67), 18, 32); // 再生ボタンの直径
+        double pb = Vertical ? Math.Clamp(coverSize - 4, 20, 28) : Math.Clamp(Math.Round(room * 0.84), 18, 30); // 再生ボタンの直径
         bool waveRight = wave && !overlay;
         if (!compact)
         {
             bool compact2 = !_singleLine && TileH < 40; // 2 行で高さに余裕がないときは、少し小さく
             // 幅は 250px 固定: 左右の余白 12・サムネイル・余白 10 ×2・再生ボタン（・右端の波形）を引いた残りが文字の幅
             double textW = Math.Max(40, FixedWidth - 12 - coverSize - 20 - pb - (waveRight ? 23 : 0));
-            _title = new Marquee(textW, _singleLine || compact2 ? 12 : 13, T.Text, FontWeights.Medium, s.NowPlayingScroll);
-            _artist = new Marquee(textW, compact2 ? 10 : 11, T.TextSecondary, FontWeights.Normal, false); // アーティストはスクロールせず、入りきらなければ「…」
+            _title = new Marquee(textW, _singleLine ? 12 : compact2 ? 11.5 : 12.5, T.Text, FontWeights.Medium, s.NowPlayingScroll);
+            _artist = new Marquee(textW, compact2 ? 9.5 : 10.5, T.TextSecondary, FontWeights.Normal, false); // アーティストはスクロールせず、入りきらなければ「…」
+            if (!_singleLine) _artist.Margin = new Thickness(0, -1, 0, 0);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
             text.Children.Add(_title);
             if (!_singleLine) text.Children.Add(_artist);
@@ -221,6 +224,8 @@ public sealed class NowPlayingBarWidget : BarWidget
         }
 
         var root = new Grid { Background = Brushes.Transparent };
+        _tintLayer = new Border { CornerRadius = T.Corner(6), IsHitTestVisible = false, Background = Brushes.Transparent };
+        root.Children.Add(_tintLayer);
         root.Children.Add(row);
         if (tiny && !compact && _playBtn != null) // 低いバーでは、再生ボタンをふだんは隠し、マウスを載せたときだけ出す
         {
@@ -407,8 +412,50 @@ public sealed class NowPlayingBarWidget : BarWidget
             _cover.Child = null;
             _cover.Background = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill };
             _coverLoaded = true;
+            ApplyCoverTint(bmp);
         }
         finally { _coverLoading = false; }
+    }
+
+    /// <summary>サムネイル画像から代表色を抽出し、カードの左側に薄く滲ませる（Dynamic Island / Spotify 風）。</summary>
+    private void ApplyCoverTint(System.Windows.Media.Imaging.BitmapSource bmp)
+    {
+        if (_tintLayer == null || T.IsHighContrast || Settings.Current?.HasWidgetBackground(Id) == false) return;
+        try
+        {
+            var conv = bmp.Format == PixelFormats.Bgra32 ? bmp : new System.Windows.Media.Imaging.FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
+            int w = conv.PixelWidth, h = conv.PixelHeight, stride = w * 4;
+            var px = new byte[h * stride];
+            conv.CopyPixels(px, stride, 0);
+            int step = Math.Max(1, Math.Min(w, h) / 16);
+            double sr = 0, sg = 0, sb = 0, sw = 0;
+            double ar = 0, ag = 0, ab = 0; int n = 0;
+            for (int y = 0; y < h; y += step)
+            {
+                for (int x = 0; x < w; x += step)
+                {
+                    int i = y * stride + x * 4;
+                    byte b = px[i], g = px[i + 1], r = px[i + 2];
+                    ar += r; ag += g; ab += b; n++;
+                    int max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+                    if (max < 25 || min > 235) continue; // 極端な黒・白は除く
+                    double sat = max > 0 ? (max - min) / (double)max : 0;
+                    double weight = 0.2 + sat * sat * 2.0;
+                    sr += r * weight; sg += g * weight; sb += b * weight; sw += weight;
+                }
+            }
+            if (n == 0) return;
+            Color c = sw > 0
+                ? Color.FromRgb((byte)(sr / sw), (byte)(sg / sw), (byte)(sb / sw))
+                : Color.FromRgb((byte)(ar / n), (byte)(ag / n), (byte)(ab / n));
+            var grad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x38, c.R, c.G, c.B), 0.0));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x14, c.R, c.G, c.B), 0.55));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, c.R, c.G, c.B), 1.0));
+            grad.Freeze();
+            _tintLayer.Background = grad;
+        }
+        catch { }
     }
 
     /// <summary>サムネイルを音符に戻す（曲が変わったとき・読めないとき）。</summary>
@@ -417,6 +464,7 @@ public sealed class NowPlayingBarWidget : BarWidget
         if (_cover == null) return;
         _cover.Background = T.Hover;
         _cover.Child = Note();
+        if (_tintLayer != null) _tintLayer.Background = Brushes.Transparent;
     }
 
     /// <summary>再生位置（0〜1）。最後に報告された位置から、経過した分を足して出す。ライブ配信など長さが無いときは null。</summary>
@@ -494,7 +542,14 @@ public sealed class NowPlayingBarWidget : BarWidget
         if (_playGlyph != null) { _playGlyph.Text = _playing ? "" : ""; if (_playBtn != null) _playBtn.ToolTip = _playing ? L.T("一時停止") : L.T("再生"); }
         if (_film != null) _film.Visibility = _playing ? Visibility.Visible : Visibility.Collapsed;
         if (_bars == null && _tWave == null) return;
-        if (_playing && Card?.IsLoaded == true)
+        if (_playing && !Anim.SystemEnabled)
+        {
+            // 再生中だが動かさない: 再生中と分かる、高さの違う止まった棒にする
+            _anim?.Stop();
+            if (_bars != null)
+                for (int i = 0; i < _bars.Length; i++) { ((ScaleTransform)_bars[i].RenderTransform).ScaleY = i % 2 == 0 ? 0.9 : 0.6; _bars[i].Opacity = 1; }
+        }
+        else if (_playing && Card?.IsLoaded == true)
         {
             _anim ??= new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => Animate(), Application.Current.Dispatcher);
             if (!_anim.IsEnabled) _anim.Start();

@@ -115,7 +115,7 @@ internal sealed class VolumeDetailsView : Border
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private string _appsSig = "\0";
 
-    private sealed record AppRow(uint Pid, FluentSlider Slider, TextBlock Value, TextBlock MuteGlyph)
+    private sealed record AppRow(uint Pid, FluentSlider Slider, TextBlock Value, TextBlock MuteGlyph, FrameworkElement Icon)
     {
         public bool Muted { get; private set; }
         public int Volume { get; set; }
@@ -123,7 +123,7 @@ internal sealed class VolumeDetailsView : Border
         {
             Volume = volume; Muted = muted;
             MuteGlyph.Text = VolumeGlyph.For(volume, muted);
-            Value.Opacity = Slider.Opacity = muted ? 0.45 : 1;
+            Icon.Opacity = Value.Opacity = Slider.Opacity = muted ? 0.45 : 1;
         }
     }
 
@@ -136,16 +136,15 @@ internal sealed class VolumeDetailsView : Border
         _pages.Children.Add(_devicePage);
         Child = _pages;
 
-        body.Children.Add(Pad(UiKit.Label(L.T("音量"), 13, _t.TextSecondary, FontWeights.SemiBold), new Thickness(4, 2, 4, 8)));
+        body.Children.Add(PopupKit.Header(L.T("音量"), margin: new Thickness(4, 2, 4, 8)));
 
         // 出力デバイス（押すと一覧が開く）
-        var devTile = new Tile { Padding = new Thickness(12), CornerRadius = _t.Corner(14), Background = _t.Surface };
         var dg = new Grid();
         dg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         dg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         dg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        dg.Children.Add(new Border { Width = 44, Height = 44, CornerRadius = _t.Corner(12), Background = _t.Hover, Child = UiKit.Glyph("", 18, _t.Text) });
-        _devName = UiKit.Label("", 16, _t.Text, FontWeights.SemiBold);
+        dg.Children.Add(PopupKit.AccentIconBox("", 40, 17, 10));
+        _devName = UiKit.Label("", 15, _t.Text, FontWeights.SemiBold);
         _devSub = UiKit.Label("", 12, _t.TextSecondary);
         var names = new StackPanel { Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         names.Children.Add(_devName);
@@ -155,8 +154,7 @@ internal sealed class VolumeDetailsView : Border
         var toDevices = UiKit.Glyph("", 12, _t.TextSecondary);
         Grid.SetColumn(toDevices, 2);
         dg.Children.Add(toDevices);
-        devTile.Child = dg;
-        devTile.Click += _ => ShowDevices(true);
+        var devTile = PopupKit.CardTile(dg, () => ShowDevices(true), new Thickness(12), 10);
         body.Children.Add(devTile);
         BuildDevicePage();
 
@@ -180,34 +178,21 @@ internal sealed class VolumeDetailsView : Border
         Grid.SetColumn(_master, 1);
         mg.Children.Add(_master);
         _masterValue = UiKit.Label("0", 22, _t.Text, FontWeights.SemiBold);
+        System.Windows.Documents.Typography.SetNumeralAlignment(_masterValue, FontNumeralAlignment.Tabular);
         _masterValue.TextTrimming = TextTrimming.None;
         _masterValue.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(_masterValue, 2);
         mg.Children.Add(_masterValue);
-        body.Children.Add(new Border { Background = _t.Surface, CornerRadius = _t.Corner(14), Padding = new Thickness(10, 8, 12, 8), Margin = new Thickness(0, 8, 0, 0), Child = mg });
+        var masterCard = PopupKit.Card(mg, new Thickness(10, 8, 12, 8), 10);
+        masterCard.Margin = new Thickness(0, 8, 0, 0);
+        body.Children.Add(masterCard);
 
         // アプリごと
         _appsHeader = UiKit.Label(L.T("アプリごとの音量"), 13, _t.TextSecondary, FontWeights.SemiBold);
-        body.Children.Add(Pad(_appsHeader, new Thickness(4, 16, 4, 6)));
+        body.Children.Add(Pad(_appsHeader, new Thickness(4, 14, 4, 6)));
         body.Children.Add(_apps);
 
-        body.Children.Add(new Border { Height = 1, Background = _t.Stroke, Margin = new Thickness(0, 10, 0, 6) });
-        var open = new Tile { Padding = new Thickness(10) };
-        var og = new Grid();
-        og.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        og.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        og.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        og.Children.Add(UiKit.Glyph("", 15, _t.TextSecondary));
-        var txt = UiKit.Label(L.T("サウンドの設定を開く"), 13);
-        txt.Margin = new Thickness(12, 0, 0, 0);
-        Grid.SetColumn(txt, 1);
-        og.Children.Add(txt);
-        var chev = UiKit.Glyph("", 11, _t.TextSecondary);
-        Grid.SetColumn(chev, 2);
-        og.Children.Add(chev);
-        open.Child = og;
-        open.Click += _ => Launcher.Open("ms-settings:sound");
-        body.Children.Add(open);
+        body.Children.Add(PopupKit.FooterLink("", L.T("サウンドの設定を開く"), () => Launcher.Open("ms-settings:sound")));
 
         _timer.Tick += (_, _) => Refresh();
         Loaded += (_, _) => { Refresh(); _timer.Start(); };
@@ -272,10 +257,14 @@ internal sealed class VolumeDetailsView : Border
         ImageSource? src = null;
         try { if (a.ExePath != null) src = IconHelper.Get(a.ExePath, 48); } catch { }
         icon = src != null
-            ? UiKit.Icon(src, 32)
-            : new Border { Width = 32, Height = 32, CornerRadius = _t.Corner(8), Background = _t.Hover, Child = UiKit.Glyph("", 15, _t.TextSecondary) };
-        icon.Margin = new Thickness(4, 0, 10, 0);
-        g.Children.Add(icon);
+            ? UiKit.Icon(src, 28)
+            : new Border { Width = 28, Height = 28, CornerRadius = _t.Corner(6), Background = _t.ControlFill, BorderBrush = _t.ControlBorder, BorderThickness = new Thickness(1), Child = UiKit.Glyph("", 14, _t.TextSecondary) };
+        var iconTile = new Tile
+        {
+            Width = 36, Height = 36, CornerRadius = _t.Corner(8), Margin = new Thickness(2, 0, 8, 0),
+            Child = icon, ToolTip = L.T("ミュート"),
+        };
+        g.Children.Add(iconTile);
 
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         names.Children.Add(UiKit.Label(a.Name, 14, _t.Text, FontWeights.SemiBold));
@@ -285,17 +274,20 @@ internal sealed class VolumeDetailsView : Border
 
         var slider = new FluentSlider(0, 100, a.Volume) { Width = double.NaN, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(6, 0, 6, 0) };
         var val = UiKit.Label(a.Volume.ToString(), 14, _t.TextSecondary);
+        System.Windows.Documents.Typography.SetNumeralAlignment(val, FontNumeralAlignment.Tabular);
         val.TextTrimming = TextTrimming.None;
         val.HorizontalAlignment = HorizontalAlignment.Right;
         uint pid = a.Pid;
         var glyph = UiKit.Glyph(VolumeGlyph.For(a.Volume, a.Muted), 16, _t.Text);
-        var row = new AppRow(pid, slider, val, glyph);
-        var mute = new Tile { Width = 32, Height = 32, Child = glyph, ToolTip = L.T("ミュート") };
-        mute.Click += _ =>
+        var row = new AppRow(pid, slider, val, glyph, icon);
+        void ToggleMute()
         {
             AudioControl.SetAppMuted(pid, !row.Muted);
             row.Show(row.Volume, !row.Muted);
-        };
+        }
+        iconTile.Click += _ => ToggleMute();
+        var mute = new Tile { Width = 32, Height = 32, Child = glyph, ToolTip = L.T("ミュート") };
+        mute.Click += _ => ToggleMute();
         Grid.SetColumn(mute, 4);
         g.Children.Add(mute);
         slider.ValueChanged += v =>
