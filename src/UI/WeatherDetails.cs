@@ -162,20 +162,20 @@ public sealed class WeatherDetailsView : Border
         if (w.More == null) return;
         var more = w.More;
 
-        // ---- 時間ごと（3 時間おき 8 コマ。いちばん左が「今」）----
+        // ---- 時間ごと（3 時間おき 7 コマ。週間と同じ 7 列で幅を揃える）----
         if (more.Hours.Count > 0)
         {
             _body.Children.Add(Heading(L.T("時間ごと")));
-            var row = new UniformGrid { Columns = 8 };
+            var row = new UniformGrid { Columns = 7 };
             int idx = 0;
-            foreach (var h in more.Hours.Where((_, i) => i % 3 == 0).Take(8))
+            foreach (var h in more.Hours.Where((_, i) => i % 3 == 0).Take(7))
             {
                 bool now = idx++ == 0;
                 var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
                 var time = Label(now ? L.T("今") : L.IsEnglish ? h.Time.ToString("h tt", L.Culture) : h.Time.Hour + "時", 11, now ? _t.Text : _t.TextSecondary, now ? FontWeights.SemiBold : null);
                 time.HorizontalAlignment = HorizontalAlignment.Center;
                 col.Children.Add(time);
-                var sym = Sym(h.Code, 30, h.IsDay); sym.Margin = new Thickness(0, 2, 0, 0);
+                var sym = Sym(h.Code, 28, h.IsDay); sym.Margin = new Thickness(0, 4, 0, 2);
                 col.Children.Add(sym);
                 var t = Label(Num(h.Temp), 14, _t.Text, FontWeights.SemiBold); t.HorizontalAlignment = HorizontalAlignment.Center;
                 Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
@@ -183,55 +183,60 @@ public sealed class WeatherDetailsView : Border
                 var rain = RainLabel(h.Rain, 10); rain.HorizontalAlignment = HorizontalAlignment.Center;
                 col.Children.Add(rain);
                 // 「今」の列は、カード背景とアクセント枠で目立たせる
-                row.Children.Add(new Border { Child = col, Padding = new Thickness(0, 6, 0, 6), Margin = new Thickness(1, 0, 1, 0), CornerRadius = _t.Corner(6), Background = now ? _t.CardFill : Brushes.Transparent, BorderBrush = now ? NowBorder() : Brushes.Transparent, BorderThickness = new Thickness(1) });
+                row.Children.Add(new Border
+                {
+                    Child = col, Padding = new Thickness(0, 7, 0, 7), Margin = new Thickness(2, 0, 2, 0), CornerRadius = _t.Corner(8),
+                    Background = now ? _t.CardFill : Brushes.Transparent,
+                    BorderBrush = now ? NowBorder() : Brushes.Transparent,
+                    BorderThickness = new Thickness(1),
+                });
             }
             _body.Children.Add(row);
         }
 
-        // ---- 週間（今日の行は薄い背景。土曜は青、日曜は赤の曜日名。最低は薄く・最高は濃く。棒は気温の色）----
+        // ---- 週間（時間ごとと同じ 7 列横並び。今日の列はカード＋アクセント枠、土曜は青、日曜は赤）----
         if (more.Days.Count > 0)
         {
             _body.Children.Add(Heading(L.T("週間予報")));
-            double gmin = more.Days.Min(d => d.Min), gmax = more.Days.Max(d => d.Max), range = Math.Max(1, gmax - gmin);
-            const double barW = 110;
-            for (int i = 0; i < more.Days.Count; i++)
+            var row = new UniformGrid { Columns = 7 };
+            for (int i = 0; i < Math.Min(7, more.Days.Count); i++)
             {
                 var d = more.Days[i];
-                var g = new Grid { Margin = new Thickness(0, 0, 0, 0) };
-                foreach (var wd in new[] { 70.0, 28.0, 44.0, 36.0, barW, 36.0 })
-                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(wd) });
-                string day = i == 0 ? L.T("今日") : i == 1 ? L.T("明日") : d.Date.ToString(L.IsEnglish ? "ddd" : "dddd", L.Culture);
-                Brush dayBrush = i == 0 ? _t.Text : !L.IsEnglish && d.Date.DayOfWeek == DayOfWeek.Saturday ? SatBrush : !L.IsEnglish && d.Date.DayOfWeek == DayOfWeek.Sunday ? SunBrush : _t.Text;
-                var dayLabel = Label(day, 13, dayBrush, i == 0 ? FontWeights.SemiBold : null);
-                dayLabel.VerticalAlignment = VerticalAlignment.Center;
-                g.Children.Add(dayLabel);
-                var s = Sym(d.Code, 26); Grid.SetColumn(s, 1); g.Children.Add(s);
-                var rain = RainLabel(d.Rain, 11);
-                rain.HorizontalAlignment = HorizontalAlignment.Right; rain.VerticalAlignment = VerticalAlignment.Center; rain.Margin = new Thickness(0, 0, 8, 0);
-                Grid.SetColumn(rain, 2); g.Children.Add(rain);
-                var min = Label(Num(d.Min), 13, _t.TextSecondary); min.HorizontalAlignment = HorizontalAlignment.Right; min.VerticalAlignment = VerticalAlignment.Center; min.Margin = new Thickness(0, 0, 6, 0);
-                Typography.SetNumeralAlignment(min, FontNumeralAlignment.Tabular);
-                Grid.SetColumn(min, 3); g.Children.Add(min);
-                // 気温の幅の棒（全体の最低〜最高の中での位置。色は気温に合わせて、低い側は青〜、高い側は黄〜オレンジ）
-                var track = new Grid { Height = 5, VerticalAlignment = VerticalAlignment.Center };
-                track.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(0x30, 0x80, 0x80, 0x80)), CornerRadius = new CornerRadius(2.5) });
-                track.Children.Add(new Border
-                {
-                    Background = new LinearGradientBrush(TempColor(d.Min), TempColor(d.Max), 0), CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left,
-                    Margin = new Thickness((d.Min - gmin) / range * barW, 0, 0, 0), Width = Math.Max(5, (d.Max - d.Min) / range * barW),
-                });
-                Grid.SetColumn(track, 4); g.Children.Add(track);
-                var max = Label(Num(d.Max), 14, _t.Text, FontWeights.SemiBold); max.VerticalAlignment = VerticalAlignment.Center; max.Margin = new Thickness(8, 0, 0, 0);
+                bool today = i == 0;
+                var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                string day = today ? L.T("今日") : i == 1 ? L.T("明日") : d.Date.ToString("ddd", L.Culture);
+                Brush dayBrush = today ? _t.Text : !L.IsEnglish && d.Date.DayOfWeek == DayOfWeek.Saturday ? SatBrush : !L.IsEnglish && d.Date.DayOfWeek == DayOfWeek.Sunday ? SunBrush : _t.TextSecondary;
+                var dayLabel = Label(day, 11, dayBrush, today ? FontWeights.SemiBold : null);
+                dayLabel.HorizontalAlignment = HorizontalAlignment.Center;
+                col.Children.Add(dayLabel);
+
+                var s = Sym(d.Code, 28); s.Margin = new Thickness(0, 4, 0, 2);
+                col.Children.Add(s);
+
+                var rain = RainLabel(d.Rain, 10);
+                rain.HorizontalAlignment = HorizontalAlignment.Center;
+                col.Children.Add(rain);
+
+                var max = Label(Num(d.Max), 14, _t.Text, FontWeights.SemiBold);
+                max.HorizontalAlignment = HorizontalAlignment.Center;
+                max.Margin = new Thickness(0, 6, 0, 0);
                 Typography.SetNumeralAlignment(max, FontNumeralAlignment.Tabular);
-                Grid.SetColumn(max, 5); g.Children.Add(max);
-                _body.Children.Add(new Border
+                col.Children.Add(max);
+
+                var min = Label(Num(d.Min), 12, _t.TextSecondary);
+                min.HorizontalAlignment = HorizontalAlignment.Center;
+                Typography.SetNumeralAlignment(min, FontNumeralAlignment.Tabular);
+                col.Children.Add(min);
+
+                row.Children.Add(new Border
                 {
-                    Child = g, Padding = new Thickness(8, 5, 4, 5), CornerRadius = _t.Corner(6), Margin = new Thickness(-8, 0, -4, 0),
-                    Background = i == 0 ? _t.CardFill : Brushes.Transparent,
-                    BorderBrush = i == 0 ? _t.ControlBorder : Brushes.Transparent,
+                    Child = col, Padding = new Thickness(0, 7, 0, 7), Margin = new Thickness(2, 0, 2, 0), CornerRadius = _t.Corner(8),
+                    Background = today ? _t.CardFill : Brushes.Transparent,
+                    BorderBrush = today ? NowBorder() : Brushes.Transparent,
                     BorderThickness = new Thickness(1),
                 });
             }
+            _body.Children.Add(row);
         }
 
         // ---- 足元（4 控えめ）: 横線の下に、左に日の出・日の入、右に更新時刻 ----

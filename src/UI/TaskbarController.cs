@@ -128,9 +128,24 @@ public sealed partial class TaskbarController : IDisposable
         _settings.Changed += OnSettingsChanged;
         Theme.Changed += OnThemeChanged;
         _reservation.PositionChanged += Arrange;
-        _reservation.FullscreenChanged += _ => Arrange();
+        _reservation.FullscreenChanged += _ => OnFullscreenChanged();
         _reservation.ForegroundChanged += ImeMayHaveChanged;
         NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
+    }
+
+    private void OnFullscreenChanged()
+    {
+        Arrange();
+        if (_settings.GameModeOnFullscreen && _reservation.IsFullscreenAppActive)
+        {
+            _status.Stop();
+        }
+        else if (!_status.IsEnabled)
+        {
+            _status.Start();
+            UpdateStatus();
+            UpdateBarWidgets();
+        }
     }
 
     private static bool IsInside(DependencyObject d, DependencyObject ancestor)
@@ -268,7 +283,7 @@ public sealed partial class TaskbarController : IDisposable
         _settings.ShowSeconds,
         _settings.MagnifyOnHover, _settings.MagnifyScale, _settings.MagnifyNeighbors, _settings.ShowTaskbarLabels, _settings.GroupTaskbarButtons, _settings.TaskbarPinSource, _settings.CornerRadius,
         _settings.MultiMonitorTaskbar, _settings.AutoHideTaskbar, _settings.TaskbarEdgeOffset, _settings.TaskbarPill, _settings.ShowBarDividers, _settings.ClockAlign, _settings.ClockStyle, _settings.ClockTimeFormat, _settings.ClockDateFormat, _settings.TaskbarTint, _settings.TaskbarCustomColor, string.Join(",", _settings.BarWidgets.Select(w => w + ":" + (_settings.BarWidgetZones.GetValueOrDefault(w) ?? "Tray"))), _settings.TaskbarOpacity, _settings.TaskbarBackground, _settings.BandMarginX, _settings.BandMarginY, _settings.Language,
-        _settings.SystemWidgetStyle, _settings.NetSpeedWidgetStyle, _settings.TaskViewWidgetStyle, _settings.SearchWidgetStyle, _settings.EverythingWidgetStyle, string.Join(",", _settings.BarWidgetsNoBackground),
+        _settings.SystemWidgetStyle, _settings.CpuWidgetStyle, _settings.MemoryWidgetStyle, _settings.DiskWidgetStyle, _settings.GpuWidgetStyle, _settings.VolumeWidgetStyle, _settings.NetSpeedWidgetStyle, _settings.TaskViewWidgetStyle, _settings.SearchWidgetStyle, _settings.EverythingWidgetStyle, string.Join(",", _settings.BarWidgetsNoBackground),
         _settings.NowPlayingStyle, _settings.NowPlayingThumbnail, _settings.NowPlayingWave, _settings.NowPlayingWavePlacement, _settings.NowPlayingProgress, _settings.NowPlayingProgressStyle, _settings.NowPlayingTextWidth, _settings.NowPlayingScroll);
     private void OnNetworkChanged(object? s, NetworkAvailabilityEventArgs e)
     {

@@ -26,22 +26,22 @@ internal static class AudioControl
     /// <summary>「システム音」のセッションを表す番号（実際のプロセス番号ではない）。</summary>
     public const uint SystemSounds = uint.MaxValue;
 
-    private const int Render = 0, Console = 0, Multimedia = 1, Communications = 2, StateActive = 1;
+    private const int Render = 0, Capture = 1, Console = 0, Multimedia = 1, Communications = 2, StateActive = 1;
 
     private static IMMDeviceEnumerator Enumerator() =>
         (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(Clsid_Enumerator)!)!;
 
-    private static IMMDevice? DefaultDevice()
+    private static IMMDevice? DefaultDevice(int flow = Render)
     {
-        try { Enumerator().GetDefaultAudioEndpoint(Render, Multimedia, out var d); return d; }
+        try { Enumerator().GetDefaultAudioEndpoint(flow, Multimedia, out var d); return d; }
         catch { return null; }
     }
 
-    private static IAudioEndpointVolume? Endpoint()
+    private static IAudioEndpointVolume? Endpoint(int flow = Render)
     {
         try
         {
-            var d = DefaultDevice();
+            var d = DefaultDevice(flow);
             if (d == null) return null;
             var iid = Iid_EndpointVolume;
             d.Activate(ref iid, 23, IntPtr.Zero, out var o);
@@ -52,6 +52,39 @@ internal static class AudioControl
 
     /// <summary>出力デバイスがあるか。</summary>
     public static bool Available => DefaultDevice() != null;
+
+    /// <summary>入力（マイク）デバイスがあるか。</summary>
+    public static bool MicAvailable => DefaultDevice(Capture) != null;
+
+    public static bool GetMicMuted()
+    {
+        try { Endpoint(Capture)!.GetMute(out var m); return m; }
+        catch { return false; }
+    }
+
+    public static void SetMicMuted(bool muted)
+    {
+        try { Endpoint(Capture)!.SetMute(muted, ref _ctx); }
+        catch (Exception ex) { Log.Error("mic set mute", ex); }
+    }
+
+    public static int GetMicVolume()
+    {
+        try { Endpoint(Capture)!.GetMasterVolumeLevelScalar(out var v); return (int)Math.Round(v * 100); }
+        catch { return 0; }
+    }
+
+    public static string DefaultMicName()
+    {
+        try
+        {
+            var d = DefaultDevice(Capture);
+            if (d == null) return "";
+            var (name, sub) = Names(d);
+            return sub == "" ? name : $"{name} ({sub})";
+        }
+        catch { return ""; }
+    }
 
     /// <summary>音量 0–100。</summary>
     public static int GetVolume()

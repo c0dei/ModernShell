@@ -37,6 +37,7 @@ public static class Program
     private static Forms.NotifyIcon? _tray;
     private static Timer? _startButtonWatcher;
     private static string _themeKey = "";
+    private static System.Windows.Threading.DispatcherTimer? _autoThemeTimer;
     private static bool _customTaskbarApplied;
     /// <summary>このプロセスで一度でも ManagedShell を起動したか（同じプロセスでは 2 回目の起動ができない）。</summary>
     private static bool _shellStartedOnce;
@@ -171,6 +172,13 @@ public static class Program
             () => _settings.ReplaceStartMenu && !_settings.UseCustomTaskbar);
 
         _settings.Changed += () => app.Dispatcher.BeginInvoke(OnSettingsChanged);
+        _autoThemeTimer = new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMinutes(1), System.Windows.Threading.DispatcherPriority.Background, (_, _) =>
+        {
+            if (_settings.AutoThemeMode == AutoThemeMode.Off) return;
+            var key = ThemeKey();
+            if (key != _themeKey) { _themeKey = key; Theme.Apply(_settings); }
+        }, app.Dispatcher);
+        _autoThemeTimer.Start();
         StallDetector.Phase = "start: system events";
         SystemEvents.UserPreferenceChanged += (_, e) =>
         {
@@ -307,7 +315,7 @@ public static class Program
             ChangeWindowMessageFilterEx(_start.Handle, Win32.RegisterWindowMessage("TaskbarCreated"), 1 /*MSGFLT_ALLOW*/, IntPtr.Zero);
     }
 
-    private static string ThemeKey() => $"{_settings.Theme}|{_settings.AccentColor}|{_settings.CornerRadius}|{_settings.UiFont}";
+    private static string ThemeKey() => $"{_settings.Theme}|{_settings.AutoThemeMode}|{Theme.ResolveIsDark(_settings)}|{_settings.AccentColor}|{_settings.CornerRadius}|{_settings.UiFont}";
 
     private static void OnSettingsChanged()
     {
@@ -450,6 +458,8 @@ public static class Program
             var menu = new Forms.ContextMenuStrip();
             menu.Items.Add(L.T("スタートを開く"), null, (_, _) => _start.ShowMenu());
             menu.Items.Add(L.T("設定"), null, (_, _) => ShowSettings());
+            var profilesMenu = new Forms.ToolStripMenuItem(L.T("プロファイル"));
+            menu.Items.Add(profilesMenu);
             // 新しい版が見つかっている間だけ出す
             var update = new Forms.ToolStripMenuItem("", null, (_, _) => { if (UpdateCheck.Available is { } r) Launcher.Open(r.Url); }) { Visible = false };
             menu.Items.Add(update);
@@ -457,6 +467,25 @@ public static class Program
             {
                 update.Visible = UpdateCheck.Available != null;
                 if (UpdateCheck.Available is { } r) update.Text = L.F("新しい版 {0} のダウンロード ページを開く", r.Version);
+
+                profilesMenu.DropDownItems.Clear();
+                if (_settings.Profiles.Count == 0)
+                {
+                    profilesMenu.DropDownItems.Add(new Forms.ToolStripMenuItem(L.T("保存されたプロファイルはありません")) { Enabled = false });
+                }
+                else
+                {
+                    foreach (var name in _settings.Profiles.Keys.OrderBy(k => k, StringComparer.CurrentCultureIgnoreCase))
+                    {
+                        var item = new Forms.ToolStripMenuItem(name, null, (_, _) => _settings.ApplyProfile(name))
+                        {
+                            Checked = name == _settings.ActiveProfile,
+                        };
+                        profilesMenu.DropDownItems.Add(item);
+                    }
+                }
+                profilesMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+                profilesMenu.DropDownItems.Add(L.T("プロファイルを管理..."), null, (_, _) => ShowSettings());
             };
             menu.Items.Add(new Forms.ToolStripSeparator());
             if (Diagnostics.SafeMode)

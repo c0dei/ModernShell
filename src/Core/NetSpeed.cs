@@ -13,7 +13,7 @@ namespace ModernShell.Core;
 /// </summary>
 public static class NetSpeed
 {
-    public const int Capacity = 30;
+    public const int Capacity = 60;
     /// <summary>古い順。単位は Mbps。UI スレッドからだけ読む。</summary>
     public static readonly List<double> Down = new();
     public static readonly List<double> Up = new();

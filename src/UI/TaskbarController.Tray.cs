@@ -701,7 +701,8 @@ public sealed partial class TaskbarController
 
     private void UpdateClock()
     {
-        UpdateBarWidgets();
+        if (!(_settings.GameModeOnFullscreen && _reservation.IsFullscreenAppActive))
+            UpdateBarWidgets();
         if (_secondaries.Count > 0) UpdateSecondaryClocks(DateTime.Now);
         if (_time == null || _date == null) return;
         var now = DateTime.Now;

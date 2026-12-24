@@ -142,43 +142,57 @@ public sealed class NetSpeedBarWidget : BarWidget
 
 // ---------------------------------------------------------------------------
 
-/// <summary>通信速度のポップアップ: 受信・送信それぞれの、いまの速さと直近 30 秒の棒グラフ。つないでいるネットワークの名前とリンク速度。</summary>
+/// <summary>通信速度のポップアップ（タスク マネージャーの「パフォーマンス > イーサネット/Wi-Fi」準拠）。</summary>
 internal sealed class NetSpeedDetailsView : Border
 {
+    private static readonly Color NetColor = Color.FromRgb(0xD1, 0x5A, 0x92);
     private readonly Theme _t = Theme.Current;
-    private readonly SpeedCard _down, _up;
-    private readonly TextBlock _link;
-    private readonly TextBlock _linkIcon;
+    private readonly TextBlock _title, _desc, _sendVal, _recvVal, _adapterVal, _typeVal, _ipv4Val, _ipv6Val;
+    private readonly PerfGraph _graph;
     private bool _busy;
     private int _n;
 
     public NetSpeedDetailsView()
     {
-        Width = 360;
-        Padding = new Thickness(14, 12, 14, 10);
+        Width = 390;
+        Padding = new Thickness(16, 14, 16, 12);
         System.Windows.Documents.TextElement.SetForeground(this, _t.Text);
 
         var body = new StackPanel();
         Child = body;
 
-        var range = UiKit.Label(L.T("直近30秒"), 12, _t.TextSecondary);
-        range.VerticalAlignment = VerticalAlignment.Center;
-        body.Children.Add(PopupKit.Header(L.T("通信速度"), range, new Thickness(4, 2, 4, 8)));
+        _title = UiKit.Label(L.T("イーサネット"), 16, _t.Text, FontWeights.SemiBold);
+        _desc = UiKit.Label("", 11, _t.TextSecondary);
+        _desc.MaxWidth = 240;
+        _desc.HorizontalAlignment = HorizontalAlignment.Right;
+        _desc.VerticalAlignment = VerticalAlignment.Center;
+        var head = new Grid { Margin = new Thickness(2, 0, 2, 10) };
+        head.Children.Add(_title);
+        head.Children.Add(_desc);
+        body.Children.Add(head);
 
-        // 「ダウンロード」は別の場所で「Downloads（フォルダー）」と訳しているので、ここだけ直接切り替える
-        _down = new SpeedCard(_t, NetSpeedColors.DownGlyph, L.IsEnglish ? "Download" : "ダウンロード", L.T("受信"), NetSpeedColors.Down);
-        _up = new SpeedCard(_t, NetSpeedColors.UpGlyph, L.T("アップロード"), L.T("送信"), NetSpeedColors.Up);
-        body.Children.Add(_down.Root);
-        _up.Root.Margin = new Thickness(0, 8, 0, 0);
-        body.Children.Add(_up.Root);
+        _graph = new PerfGraph(_t, L.T("スループット"), "5 Mbps", NetColor, height: 100, capacity: NetSpeed.Capacity);
+        body.Children.Add(_graph.Card);
 
-        var linkRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 12, 6, 0) };
-        _linkIcon = UiKit.Glyph("", 14, _t.TextSecondary);
-        _link = UiKit.Label("", 13, _t.TextSecondary);
-        _link.Margin = new Thickness(10, 0, 0, 0);
-        linkRow.Children.Add(_linkIcon);
-        linkRow.Children.Add(_link);
-        body.Children.Add(linkRow);
+        var details = new Grid { Margin = new Thickness(2, 12, 2, 0) };
+        details.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.85, GridUnitType.Star) });
+        details.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        details.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
+
+        var left = new StackPanel();
+        _sendVal = PerfViewKit.MakeBigMetric(_t, left, L.T("送信"), "0 Kbps", NetColor, dashed: true);
+        _recvVal = PerfViewKit.MakeBigMetric(_t, left, L.T("受信"), "0 Kbps", NetColor, dashed: false);
+        _recvVal.Margin = new Thickness(0, 1, 0, 0);
+        details.Children.Add(left);
+
+        var right = new StackPanel();
+        _adapterVal = PerfViewKit.KvRow(_t, right, L.T("アダプター名"), "—");
+        _typeVal = PerfViewKit.KvRow(_t, right, L.T("接続の種類"), "—");
+        _ipv4Val = PerfViewKit.KvRow(_t, right, L.T("IPv4 アドレス"), "—");
+        _ipv6Val = PerfViewKit.KvRow(_t, right, L.T("IPv6 アドレス"), "—");
+        Grid.SetColumn(right, 2);
+        details.Children.Add(right);
+        body.Children.Add(details);
 
         body.Children.Add(PopupKit.FooterLink("", L.T("ネットワークの詳細を開く"), () => Launcher.Open("ms-settings:network-status"), new Thickness(0, 8, 0, 0)));
 
@@ -189,9 +203,17 @@ internal sealed class NetSpeedDetailsView : Border
 
     private void Refresh()
     {
-        _down.Set(NetSpeed.Down);
-        _up.Set(NetSpeed.Up);
-        if (++_n % 5 == 0) _ = RefreshLinkAsync(); // つなぎ先の名前は、5 秒ごとに読み直す
+        double down = NetSpeed.CurrentDown, up = NetSpeed.CurrentUp;
+        var (dv, du) = NetSpeed.Format(down);
+        var (uv, uu) = NetSpeed.Format(up);
+        _recvVal.Text = $"{dv} {du.Replace("/s", "ps")}";
+        _sendVal.Text = $"{uv} {uu.Replace("/s", "ps")}";
+
+        double peak = Math.Max(0.5, Math.Max(NetSpeed.Down.DefaultIfEmpty(0).Max(), NetSpeed.Up.DefaultIfEmpty(0).Max()));
+        double scale = peak <= 1 ? 1 : peak <= 5 ? 5 : peak <= 10 ? 10 : peak <= 50 ? 50 : peak <= 100 ? 100 : Math.Ceiling(peak / 100) * 100;
+        _graph.Set(NetSpeed.Down, scale, NetSpeed.Up, $"{scale:0} Mbps");
+
+        if (++_n % 5 == 0) _ = RefreshLinkAsync();
     }
 
     private async System.Threading.Tasks.Task RefreshLinkAsync()
@@ -200,102 +222,15 @@ internal sealed class NetSpeedDetailsView : Border
         _busy = true;
         try
         {
-            var s = await NetworkControl.GetStatusAsync();
-            _linkIcon.Text = s.Connected && s.Wired ? "" : "";
-            _link.Text = !s.Connected ? L.T("未接続")
-                : s.Mbps > 0 ? s.Name + " ・ " + L.F("リンク速度 {0} Mb/s", s.Mbps)
-                : s.Name;
+            var info = await System.Threading.Tasks.Task.Run(PerfDevices.GetActiveNetworkAdapter);
+            _title.Text = info.ConnectionType;
+            _desc.Text = info.Description;
+            _adapterVal.Text = info.AdapterName;
+            _typeVal.Text = info.ConnectionType;
+            _ipv4Val.Text = info.IPv4;
+            _ipv6Val.Text = info.IPv6;
         }
         catch (Exception ex) { Log.Error("netspeed details", ex); }
         finally { _busy = false; }
-    }
-
-    /// <summary>受信・送信 1 つ分のカード（アイコン・名前・いまの速さ・直近の棒グラフ）。</summary>
-    private sealed class SpeedCard
-    {
-        private const double ChartHeight = 44, Gap = 3;
-        public readonly Border Root;
-        private readonly TextBlock _value, _unit;
-        private readonly Canvas _chart = new() { Height = ChartHeight, ClipToBounds = true, Margin = new Thickness(0, 12, 0, 0) };
-        private readonly Rectangle[] _bars = new Rectangle[NetSpeed.Capacity];
-        private readonly Brush _dim, _bright;
-        private IReadOnlyList<double> _last = Array.Empty<double>();
-
-        public SpeedCard(Theme t, string glyph, string title, string sub, Color color)
-        {
-            _bright = new SolidColorBrush(color);
-            _dim = new SolidColorBrush(Color.FromArgb(0x88, color.R, color.G, color.B));
-            var iconTile = new Border
-            {
-                Width = 44, Height = 44, CornerRadius = t.Corner(12),
-                Background = new SolidColorBrush(Color.FromArgb(0x33, color.R, color.G, color.B)),
-                Child = UiKit.Glyph(glyph, 20, _bright),
-            };
-            _value = UiKit.Label("0", 34, _bright, FontWeights.SemiBold);
-            System.Windows.Documents.Typography.SetNumeralAlignment(_value, FontNumeralAlignment.Tabular);
-            _value.TextTrimming = TextTrimming.None;
-            _unit = UiKit.Label("Mb/s", 16, t.TextSecondary);
-            _unit.TextTrimming = TextTrimming.None;
-            _unit.Margin = new Thickness(5, 8, 0, 0);
-
-            var head = new Grid();
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            head.Children.Add(iconTile);
-            var names = new StackPanel { Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-            names.Children.Add(UiKit.Label(title, 15, t.Text, FontWeights.SemiBold));
-            names.Children.Add(UiKit.Label(sub, 12, t.TextSecondary));
-            Grid.SetColumn(names, 1);
-            head.Children.Add(names);
-            var big = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            big.Children.Add(_value);
-            big.Children.Add(_unit);
-            Grid.SetColumn(big, 2);
-            head.Children.Add(big);
-
-            for (int i = 0; i < _bars.Length; i++)
-            {
-                _bars[i] = new Rectangle { RadiusX = 2, RadiusY = 2, Visibility = Visibility.Collapsed };
-                _chart.Children.Add(_bars[i]);
-            }
-            _chart.SizeChanged += (_, _) => Draw();
-
-            var body = new StackPanel();
-            body.Children.Add(head);
-            body.Children.Add(_chart);
-            Root = PopupKit.Card(body, new Thickness(14), 10);
-        }
-
-        public void Set(IReadOnlyList<double> history)
-        {
-            _last = history;
-            var (v, u) = NetSpeed.Format(history.Count > 0 ? history[^1] : 0);
-            _value.Text = v;
-            _unit.Text = u;
-            Draw();
-        }
-
-        /// <summary>棒グラフ。新しい値が右端。いちばん新しい 1 本だけ濃い色にする。縦は、この 30 秒の最大に合わせる。</summary>
-        private void Draw()
-        {
-            double w = _chart.ActualWidth > 0 ? _chart.ActualWidth : 304;
-            double bw = (w - Gap * (_bars.Length - 1)) / _bars.Length;
-            double max = Math.Max(1, _last.Count > 0 ? _last.Max() : 1);
-            int missing = _bars.Length - _last.Count; // 足りない分は、左を空ける
-            for (int i = 0; i < _bars.Length; i++)
-            {
-                var r = _bars[i];
-                int k = i - missing;
-                if (k < 0) { r.Visibility = Visibility.Collapsed; continue; }
-                double h = 4 + (ChartHeight - 4) * Math.Clamp(_last[k] / max, 0, 1);
-                r.Visibility = Visibility.Visible;
-                r.Width = bw;
-                r.Height = h;
-                r.Fill = i == _bars.Length - 1 ? _bright : _dim;
-                Canvas.SetLeft(r, i * (bw + Gap));
-                Canvas.SetTop(r, ChartHeight - h);
-            }
-        }
     }
 }

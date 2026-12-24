@@ -94,6 +94,15 @@ internal sealed class NowPlayingCard : Border
     private readonly Grid _waveHost;
     private readonly StackPanel _middle;
     private readonly DispatcherTimer _timer;
+    // シークバーの波線（設定が Wave かつ再生中のとき表示、停止中は直線）
+    private readonly bool _useWaveProgress = (Settings.Current?.NowPlayingProgressStyle ?? NowPlayingProgressStyle.Wave) == NowPlayingProgressStyle.Wave;
+    private readonly Canvas? _seekWaveHost, _seekWaveClip, _seekAccHost;
+    private readonly System.Windows.Shapes.Path? _seekWaveDim, _seekWaveAcc;
+    private readonly System.Windows.Shapes.Ellipse? _seekDot;
+    private readonly TranslateTransform? _tSeekWave;
+    private DispatcherTimer? _waveAnim;
+    private double _seekWaveBuiltFor, _seekPhase;
+    private const double SeekWaveH = 12, SeekWavePeriod = 18, SeekWaveStroke = 2.4, SeekDotSize = 8;
     private TimeSpan _start, _end;
     private bool _playing;
     private int _barsPlayed = -1;
@@ -138,9 +147,36 @@ internal sealed class NowPlayingCard : Border
 
         _fill = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = _t.AccentBrush, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
         _track = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = _t.ControlBorder, Child = _fill, ClipToBounds = true };
+
+        FrameworkElement seekVisual;
+        if (_useWaveProgress)
+        {
+            _tSeekWave = new TranslateTransform();
+            _seekWaveDim = new System.Windows.Shapes.Path { Stroke = _t.ControlBorder, StrokeThickness = SeekWaveStroke, StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, RenderTransform = _tSeekWave };
+            _seekWaveAcc = new System.Windows.Shapes.Path { Stroke = _t.AccentBrush, StrokeThickness = SeekWaveStroke, StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, RenderTransform = _tSeekWave };
+            _seekAccHost = new Canvas { HorizontalAlignment = HorizontalAlignment.Left, Width = 0, Height = SeekWaveH, ClipToBounds = true };
+            _seekAccHost.Children.Add(_seekWaveAcc);
+            _seekWaveClip = new Canvas { Height = SeekWaveH, ClipToBounds = true };
+            _seekWaveClip.Children.Add(_seekWaveDim);
+            _seekWaveClip.Children.Add(_seekAccHost);
+            _seekDot = new System.Windows.Shapes.Ellipse { Width = SeekDotSize, Height = SeekDotSize, Fill = _t.Text };
+            _seekWaveHost = new Canvas { Height = SeekWaveH, Visibility = Visibility.Collapsed };
+            _seekWaveHost.Children.Add(_seekWaveClip);
+            _seekWaveHost.Children.Add(_seekDot);
+            _seekWaveHost.SizeChanged += (_, e) => { _seekWaveClip.Width = e.NewSize.Width; BuildSeekWave(e.NewSize.Width); };
+
+            var seekWrap = new Grid { Height = 18 };
+            _track.VerticalAlignment = VerticalAlignment.Center;
+            _seekWaveHost.VerticalAlignment = VerticalAlignment.Center;
+            seekWrap.Children.Add(_track);
+            seekWrap.Children.Add(_seekWaveHost);
+            seekVisual = seekWrap;
+        }
+        else seekVisual = _track;
+
         // 細いバーはつかみにくいので、見えない当たり判定を上下に広げる
-        var hit = new Border { Background = Brushes.Transparent, Padding = new Thickness(0, 7, 0, 7), Child = _track, Cursor = Cursors.Hand };
-        hit.MouseLeftButtonUp += (_, e) => SeekTo(e.GetPosition(_track).X, _track.ActualWidth);
+        var hit = new Border { Background = Brushes.Transparent, Padding = new Thickness(0, 6, 0, 6), Child = seekVisual, Cursor = Cursors.Hand };
+        hit.MouseLeftButtonUp += (_, e) => SeekTo(e.GetPosition(hit).X, hit.ActualWidth);
         _pos = UiKit.Label("0:00", 12, _t.TextSecondary);
         _dur = UiKit.Label("0:00", 12, _t.TextSecondary);
         System.Windows.Documents.Typography.SetNumeralAlignment(_pos, FontNumeralAlignment.Tabular);
@@ -193,7 +229,7 @@ internal sealed class NowPlayingCard : Border
             UpdatePosition();
             _timer.Start();
         };
-        Unloaded += (_, _) => { _timer.Stop(); Subscribe(false); };
+        Unloaded += (_, _) => { _timer.Stop(); _waveAnim?.Stop(); Subscribe(false); };
     }
 
     /// <summary>丸いボタン（Tile ベースで押下時の沈み込み・滑らかなホバーを共通化）。</summary>
@@ -277,6 +313,23 @@ internal sealed class NowPlayingCard : Border
     {
         _playGlyph.Text = _playing ? "" : "";
         _playBtn.ToolTip = _playing ? L.T("一時停止") : L.T("再生");
+        if (_seekWaveHost != null)
+        {
+            bool wave = _playing && _middle.Visibility == Visibility.Visible;
+            _seekWaveHost.Visibility = wave ? Visibility.Visible : Visibility.Collapsed;
+            _track.Visibility = wave ? Visibility.Collapsed : Visibility.Visible;
+            if (wave && Anim.SystemEnabled && !Anim.LightMode)
+            {
+                _waveAnim ??= new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) =>
+                {
+                    if (_tSeekWave == null) return;
+                    _seekPhase = (_seekPhase + 1.0) % SeekWavePeriod;
+                    _tSeekWave.X = _seekPhase;
+                }, Dispatcher);
+                if (!_waveAnim.IsEnabled) _waveAnim.Start();
+            }
+            else _waveAnim?.Stop();
+        }
     }
 
     private void UpdatePosition()
@@ -306,10 +359,38 @@ internal sealed class NowPlayingCard : Border
         catch { }
     }
 
-    /// <summary>再生位置（0〜1）を、シークバー・波形・白い縦線に反映する。</summary>
+    private void BuildSeekWave(double width)
+    {
+        if (width <= 0 || _seekWaveDim == null || _seekWaveAcc == null) return;
+        if (Math.Abs(width - _seekWaveBuiltFor) < 1) return;
+        _seekWaveBuiltFor = width;
+        width = Math.Min(width, 600);
+        double mid = SeekWaveH / 2, amp = mid - SeekWaveStroke / 2 - 0.5;
+        var g = new StreamGeometry();
+        using (var c = g.Open())
+        {
+            c.BeginFigure(new Point(-SeekWavePeriod, mid), false, false);
+            for (double x = -SeekWavePeriod + 1; x <= width; x += 1)
+                c.LineTo(new Point(x, mid + amp * Math.Sin(2 * Math.PI * x / SeekWavePeriod)), true, true);
+        }
+        g.Freeze();
+        _seekWaveAcc.Data = g;
+        _seekWaveDim.Data = new LineGeometry(new Point(-SeekWavePeriod, mid), new Point(width + SeekWavePeriod, mid));
+        _seekWaveDim.Data.Freeze();
+        UpdatePosition();
+    }
+
+    /// <summary>再生位置（0〜1）を、シークバー・波形・縦線に反映する。</summary>
     private void ShowFraction(double f)
     {
         _fill.Width = Math.Max(0, _track.ActualWidth * f);
+        if (_seekAccHost != null && _seekWaveHost != null && _seekDot != null)
+        {
+            double x = Math.Max(0, _seekWaveHost.ActualWidth * f);
+            _seekAccHost.Width = x;
+            Canvas.SetLeft(_seekDot, x - SeekDotSize / 2);
+            Canvas.SetTop(_seekDot, SeekWaveH / 2 - SeekDotSize / 2);
+        }
         _playhead.Margin = new Thickness(Math.Max(0, _waveHost.ActualWidth * f - 1), 0, 0, 0);
         int played = (int)Math.Round(f * WaveBars);
         if (played == _barsPlayed) return; // 色が変わる棒がなければ、塗り直さない

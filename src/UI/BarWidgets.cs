@@ -19,10 +19,14 @@ public static class BarWidgetCatalog
     {
         new BarWidgetInfo("search", "生産性", "検索", "クリックで検索を開きます（もう一度押すと閉じます）。「開くスタート メニュー」が ModernShell のときはスタート メニューの検索ボックス、Windows 標準のときは Windows の検索です", () => new SearchBarWidget()),
         new BarWidgetInfo("everything", "生産性", "Everything", "クリックで Everything のウィンドウを開きます（もう一度押すと閉じます）。Everything が入っている PC で使えます", () => new EverythingBarWidget()),
-        new BarWidgetInfo("system", "システム", "CPU・メモリ", "CPU とメモリの使用率を円グラフで表示します。クリックで詳細", () => new SystemBarWidget()),
+        new BarWidgetInfo("cpu", "システム", "CPU", "CPU の使用率を表示します。クリックでタスク マネージャー風の CPU 詳細", () => new CpuBarWidget()),
+        new BarWidgetInfo("memory", "システム", "メモリ", "メモリの使用率を表示します。クリックでタスク マネージャー風のメモリ詳細", () => new MemoryBarWidget()),
+        new BarWidgetInfo("disk", "システム", "ディスク", "ディスクのアクティブな時間を表示します。クリックでタスク マネージャー風のディスク詳細（複数ディスク切り替え対応）", () => new DiskBarWidget()),
+        new BarWidgetInfo("gpu", "システム", "GPU", "GPU の使用率を表示します。クリックでタスク マネージャー風の GPU 詳細", () => new GpuBarWidget()),
         new BarWidgetInfo("network", "システム", "ネットワーク", "つないでいる Wi-Fi・有線の名前と電波の強さ。クリックで Wi-Fi のオン/オフ・近くのネットワークへの接続・切断", () => new NetworkBarWidget()),
         new BarWidgetInfo("netspeed", "システム", "通信速度", "ダウンロード・アップロードの今の速さを円グラフで表示します。クリックで直近 30 秒の推移", () => new NetSpeedBarWidget()),
         new BarWidgetInfo("volume", "メディア", "音量", "今の音量。ホイールで音量を変え、クリックで出力デバイスの切り替え・アプリごとの音量", () => new VolumeBarWidget()),
+        new BarWidgetInfo("mic", "メディア", "マイク", "マイクのミュート状態を表示し、クリックでオン／オフを切り替えます", () => new MicBarWidget()),
         new BarWidgetInfo("tray", "システム", "トレイアイコン", "アプリが置くアイコン（「^」の一覧と、常に表示するアイコン）。オフにするとトレイアイコンは表示されません。ドラッグで常に表示/しまうを切り替え、「^」の右クリックで表示するアイコンを選べます", () => new TrayBarWidget()),
         new BarWidgetInfo("quicksettings", "システム", "クイック設定", "ネットワーク（Wi-Fi・有線・機内モード）・Bluetooth・音量をひとつにまとめた表示。クリックで Windows のクイック設定、ホイールで音量", () => new QuickSettingsBarWidget()),
         new BarWidgetInfo("ime", "システム", "IME（日本語入力）", "日本語入力の状態（あ / A など）を表示します。オンにすると、バー標準の IME 表示の代わりになります。クリックで入力モード（ひらがな・カタカナ・英数）", () => new ImeBarWidget()),
@@ -193,103 +197,180 @@ public sealed class TrayBarWidget : BarWidget
     protected override FrameworkElement BuildContent() => new Border();
 }
 
-public sealed class SystemBarWidget : BarWidget
+/// <summary>単体の CPU / メモリ / ディスク / GPU ウィジェットの共通基底。</summary>
+public abstract class SingleMetricBarWidget : BarWidget
 {
-    public override string Id => "system";
-    private readonly SystemStats _stats = new();
-    private static readonly Brush MemBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0xB8, 0x72));
-    private Ring? _cpu, _mem;
-    private double _cpuPct, _memPct, _memUsed, _memTotal;
+    protected readonly SystemStats Stats = new();
+    protected static readonly Brush HighBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x75));
+    private Ring? _ring;
+    private MetricCell? _cell;
+    protected double LastPct { get; private set; }
+
+    protected abstract string MetricLabel { get; }
+    protected abstract Color BaseColor { get; }
+    protected abstract IReadOnlyList<double> History { get; }
+    protected abstract SystemStyle GetStyle(Settings s);
+    protected abstract void SetStyle(Settings s, SystemStyle v);
+    protected abstract double Sample();
 
     protected override FrameworkElement BuildContent()
     {
-        _stats.CpuPercent();
-        var style = Vertical ? SystemStyle.Ring : (Settings.Current ?? new Settings()).SystemWidgetStyle;
-        if (style != SystemStyle.Ring) return BuildStyled(style);
+        Sample();
+        var style = Vertical ? SystemStyle.Ring : GetStyle(Settings.Current ?? new Settings());
+        if (style != SystemStyle.Ring)
+        {
+            var spec = new MetricSpec(MetricLabel, null, BaseColor, true);
+            _cell = style switch
+            {
+                SystemStyle.HBar => new HBarCell(spec),
+                SystemStyle.VBar => new VBarCell(spec, true),
+                SystemStyle.Underline => new UnderlineCell(spec),
+                SystemStyle.Sparkline => new SparkCell(spec, SystemHistory.Capacity),
+                SystemStyle.Segments => new SegmentCell(spec),
+                SystemStyle.Tile => new TileCell(spec),
+                _ => new TextCell(spec, true, false, true, percent: true),
+            };
+            var box = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
+            box.Children.Add(_cell.Root);
+            Tick(0);
+            PadOverride = new Thickness(0);
+            return Frame(box);
+        }
+
         double size = Vertical ? 22 : 26;
-        _cpu = new Ring(size, 3, T.AccentBrush, Track, T.Text, 9);
-        _mem = new Ring(size, 3, MemBrush, Track, T.Text, 9);
-        var row = new StackPanel { Orientation = Vertical ? Orientation.Vertical : Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        _mem.Margin = Vertical ? new Thickness(0, 4, 0, 0) : new Thickness(6, 0, 0, 0);
-        row.Children.Add(_cpu);
-        row.Children.Add(_mem);
+        var baseBrush = new SolidColorBrush(BaseColor);
+        baseBrush.Freeze();
+        _ring = new Ring(size, 3, baseBrush, Track, T.Text, 9);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        row.Children.Add(_ring);
         Tick(0);
         if (Vertical) return row;
-        // 音楽・天気ウィジェットと同じ、薄い地と縁のある角丸のカード
         row.Margin = new Thickness(8, 0, 8, 0);
         PadOverride = new Thickness(0);
         return Frame(row);
     }
 
-    private static readonly Brush HighBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x75));
-    private MetricCell? _cpuCell, _memCell;
-
-    /// <summary>リング以外の見た目。CPU とメモリのセルを 2 つ並べる（バーや行は縦に積む）。</summary>
-    private FrameworkElement BuildStyled(SystemStyle style)
-    {
-        var cpuSpec = new MetricSpec("CPU", null, (T.AccentBrush as SolidColorBrush)?.Color ?? Color.FromRgb(0x8C, 0x9E, 0xFF), true);
-        var memSpec = new MetricSpec("MEM", null, ((SolidColorBrush)MemBrush).Color, true);
-        MetricCell Make(MetricSpec sp) => style switch
-        {
-            SystemStyle.HBar => new HBarCell(sp),
-            SystemStyle.VBar => new VBarCell(sp, true),
-            SystemStyle.Underline => new UnderlineCell(sp),
-            SystemStyle.Sparkline => new SparkCell(sp, SystemHistory.Capacity),
-            SystemStyle.Segments => new SegmentCell(sp),
-            SystemStyle.Tile => new TileCell(sp),
-            _ => new TextCell(sp, true, false, true, percent: true),
-        };
-        _cpuCell = Make(cpuSpec);
-        _memCell = Make(memSpec);
-        var panel = new StackPanel { Orientation = _cpuCell.Stacked ? Orientation.Vertical : Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
-        panel.Children.Add(_cpuCell.Root);
-        _memCell.Root.Margin = _cpuCell.Stacked ? new Thickness(0) : new Thickness(style == SystemStyle.Tile ? 6 : 12, 0, 0, 0);
-        panel.Children.Add(_memCell.Root);
-        Tick(0);
-        PadOverride = new Thickness(0);
-        return Frame(panel);
-    }
-
     public override void Tick(int count)
     {
-        if ((_cpu == null || _mem == null) && (_cpuCell == null || _memCell == null)) return;
-        _cpuPct = _stats.CpuPercent();
-        (_memPct, _memUsed, _memTotal) = _stats.Memory();
-        SystemHistory.Push(_cpuPct, _memPct);
-        if (_cpuCell != null && _memCell != null)
+        if (_ring == null && _cell == null) return;
+        LastPct = Sample();
+        if (_cell != null)
         {
-            _cpuCell.Set(new MetricSample { Pct = _cpuPct, Hist = SystemHistory.Cpu, Value = $"{_cpuPct:0}", Unit = "%" });
-            _memCell.Set(new MetricSample { Pct = _memPct, Hist = SystemHistory.Mem, Value = $"{_memPct:0}", Unit = "%" });
+            _cell.Set(new MetricSample { Pct = LastPct, Hist = History, Value = $"{LastPct:0}", Unit = "%" });
             return;
         }
-        _cpu!.Set(_cpuPct, $"{_cpuPct:0}");
-        _mem!.Set(_memPct, $"{_memPct:0}");
-        // 使用率が高いときは、リングの色を変える
-        _cpu.SetColor(_cpuPct >= MetricCell.WarnPct ? HighBrush : T.AccentBrush);
-        _mem.SetColor(_memPct >= MetricCell.WarnPct ? HighBrush : MemBrush);
+        _ring!.Set(LastPct, $"{LastPct:0}");
+        var baseBrush = new SolidColorBrush(BaseColor);
+        baseBrush.Freeze();
+        _ring.SetColor(LastPct >= MetricCell.WarnPct ? HighBrush : baseBrush);
     }
-
-    public override FrameworkElement? BuildDetailsView() => new SystemDetailsView();
 
     public override IEnumerable<MenuItemSpec> ExtraMenu() => new[]
     {
-        WidgetSettingsMenu.Choice("", L.T("表示の形"), (Settings.Current ?? new Settings()).SystemWidgetStyle, new[]
+        WidgetSettingsMenu.Choice("", L.T("表示の形"), GetStyle(Settings.Current ?? new Settings()), new[]
         {
             (SystemStyle.Ring, L.T("リング")), (SystemStyle.HBar, L.T("横バー")), (SystemStyle.VBar, L.T("縦バー")),
             (SystemStyle.Sparkline, L.T("スパークライン")), (SystemStyle.Tile, L.T("塗りつぶしタイル")), (SystemStyle.Text, L.T("テキストのみ")),
             (SystemStyle.Underline, L.T("下線バー")), (SystemStyle.Segments, L.T("セグメントバー")),
-        }, (c, v) => c.SystemWidgetStyle = v),
+        }, SetStyle),
         MenuItemSpec.Separator,
     };
+}
 
-    public override IEnumerable<MenuItemSpec> Details() => new[]
+public sealed class CpuBarWidget : SingleMetricBarWidget
+{
+    public override string Id => "cpu";
+    protected override string MetricLabel => "CPU";
+    protected override Color BaseColor => (T.AccentBrush as SolidColorBrush)?.Color ?? Color.FromRgb(0x8C, 0x9E, 0xFF);
+    protected override IReadOnlyList<double> History => SystemHistory.Cpu;
+    protected override SystemStyle GetStyle(Settings s) => s.CpuWidgetStyle;
+    protected override void SetStyle(Settings s, SystemStyle v) => s.CpuWidgetStyle = v;
+    protected override double Sample() { double v = Stats.CpuPercent(); SystemHistory.PushCpu(v); return v; }
+    public override FrameworkElement? BuildDetailsView() => new CpuDetailsView();
+}
+
+public sealed class MemoryBarWidget : SingleMetricBarWidget
+{
+    public override string Id => "memory";
+    protected override string MetricLabel => "MEM";
+    protected override Color BaseColor => Color.FromRgb(0x2E, 0xB8, 0x72);
+    protected override IReadOnlyList<double> History => SystemHistory.Mem;
+    protected override SystemStyle GetStyle(Settings s) => s.MemoryWidgetStyle;
+    protected override void SetStyle(Settings s, SystemStyle v) => s.MemoryWidgetStyle = v;
+    protected override double Sample() { var (p, _, _) = Stats.Memory(); SystemHistory.PushMem(p); return p; }
+    public override FrameworkElement? BuildDetailsView() => new MemoryDetailsView();
+}
+
+public sealed class DiskBarWidget : SingleMetricBarWidget
+{
+    private static int _sampling;
+    public override string Id => "disk";
+    protected override string MetricLabel => "DISK";
+    protected override Color BaseColor => Color.FromRgb(0x6A, 0xB0, 0x4C);
+    protected override SystemStyle GetStyle(Settings s) => s.DiskWidgetStyle;
+    protected override void SetStyle(Settings s, SystemStyle v) => s.DiskWidgetStyle = v;
+    private static PerfDevices.DiskStaticInfo? PrimaryDisk()
     {
-        MenuItemSpec.Header(L.T("システム")),
-        new MenuItemSpec("", $"CPU  {_cpuPct:0}%", () => { }),
-        new MenuItemSpec("", L.F("メモリ  {0:0}%（{1:0.0} / {2:0.0} GB）", _memPct, _memUsed, _memTotal), () => { }),
-        MenuItemSpec.Separator,
-        new MenuItemSpec("", L.T("タスク マネージャー"), SystemActions.OpenTaskManager),
-    };
+        var list = PerfDevices.GetDisksCached();
+        return list.FirstOrDefault(d => d.IsSystemDisk) ?? list.FirstOrDefault();
+    }
+    protected override IReadOnlyList<double> History
+        => PrimaryDisk() is { } d ? PerfDevices.GetDiskHistory(d.Index).Active : Array.Empty<double>();
+    protected override double Sample()
+    {
+        if (System.Threading.Interlocked.Exchange(ref _sampling, 1) == 0)
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { PerfDevices.SampleDisks(); }
+                finally { System.Threading.Interlocked.Exchange(ref _sampling, 0); }
+            });
+        }
+        var d = PrimaryDisk();
+        if (d == null) return 0;
+        var live = PerfDevices.GetDiskHistory(d.Index).Last;
+        if (Card != null) Card.ToolTip = $"{d.Label}  {live.ActivePct:0}%";
+        return live.ActivePct;
+    }
+    public override FrameworkElement? BuildDetailsView() => new DiskDetailsView();
+}
+
+public sealed class GpuBarWidget : SingleMetricBarWidget
+{
+    private static int _sampling;
+    public override string Id => "gpu";
+    protected override string MetricLabel => "GPU";
+    protected override Color BaseColor => Color.FromRgb(0x9B, 0x6B, 0xDF);
+    protected override SystemStyle GetStyle(Settings s) => s.GpuWidgetStyle;
+    protected override void SetStyle(Settings s, SystemStyle v) => s.GpuWidgetStyle = v;
+    private static PerfDevices.GpuStaticInfo? PrimaryGpu()
+    {
+        var list = PerfDevices.GetGpusCached();
+        return list.OrderByDescending(g => g.DedicatedGb).FirstOrDefault();
+    }
+    protected override IReadOnlyList<double> History
+        => PrimaryGpu() is { } g ? PerfDevices.GetGpuHistory(g.Index).E3d : Array.Empty<double>();
+    protected override double Sample()
+    {
+        if (System.Threading.Interlocked.Exchange(ref _sampling, 1) == 0)
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { PerfDevices.SampleGpus(); }
+                finally { System.Threading.Interlocked.Exchange(ref _sampling, 0); }
+            });
+        }
+        var g = PrimaryGpu();
+        if (g == null) return 0;
+        var live = PerfDevices.GetGpuHistory(g.Index).Last;
+        if (Card != null)
+        {
+            string temp = live.TempC is int tc ? $" ({tc} °C)" : "";
+            Card.ToolTip = $"{g.Name}  {live.OverallPct:0}%{temp}";
+        }
+        return live.OverallPct;
+    }
+    public override FrameworkElement? BuildDetailsView() => new GpuDetailsView();
 }
 
 // ---------------------------------------------------------------------------
@@ -353,24 +434,27 @@ public sealed class BatteryBarWidget : BarWidget
 
 // ---------------------------------------------------------------------------
 
-/// <summary>ポモドーロ: 25 分の集中 → 5 分の休憩（4 回ごとに 15 分）。終わると音で知らせる。</summary>
+/// <summary>ポモドーロ: 25 分の集中 → 5 分の休憩（4 回ごとに 15 分）。クリックで Fluent ポップアップを開く。</summary>
 public sealed class PomodoroBarWidget : BarWidget
 {
     public override string Id => "pomodoro";
-    private enum Phase { Focus, Break, LongBreak }
+    internal enum Phase { Focus, Break, LongBreak }
     private Phase _phase = Phase.Focus;
     private int _round = 1;
-    private int _remaining = Seconds(Phase.Focus);
+    private int _focusMins = 25, _breakMins = 5;
+    private int _remaining = 25 * 60;
     private bool _running;
     private TextBlock? _label, _time;
     private Border? _frame;
+    internal event Action? StateChanged;
 
-    private static int Seconds(Phase p) => p switch { Phase.Focus => 25 * 60, Phase.Break => 5 * 60, _ => 15 * 60 };
+    private int Seconds(Phase p) => p switch { Phase.Focus => _focusMins * 60, Phase.Break => _breakMins * 60, _ => Math.Max(10, _breakMins * 3) * 60 };
 
     protected override FrameworkElement BuildContent()
     {
         _label = UiKit.Label("", 10, T.TextSecondary);
-        _time = UiKit.Label("", Vertical ? 11 : 15, T.Text, FontWeights.SemiBold);
+        _time = UiKit.Label("", Vertical ? 11 : 14, T.Text, FontWeights.SemiBold);
+        System.Windows.Documents.Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
         var col = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         if (!Vertical) col.Children.Add(_label);
         col.Children.Add(_time);
@@ -381,11 +465,14 @@ public sealed class PomodoroBarWidget : BarWidget
 
     private void Refresh()
     {
-        if (_label == null || _time == null) return;
-        _time.Text = $"{_remaining / 60:00}:{_remaining % 60:00}";
-        _label.Text = _phase switch { Phase.Focus => $"Focus {_round}/4", Phase.Break => L.T("休憩"), _ => L.T("長い休憩") };
-        if (_frame != null) _frame.BorderBrush = _running ? new SolidColorBrush(_phase == Phase.Focus ? Color.FromRgb(0xE8, 0x3A, 0x30) : Color.FromRgb(0x2E, 0xB8, 0x72)) : Brushes.Transparent;
-        if (Card != null) Card.ToolTip = _running ? L.T("クリックで一時停止") : L.T("クリックで開始");
+        if (_label != null && _time != null)
+        {
+            _time.Text = $"{_remaining / 60:00}:{_remaining % 60:00}";
+            _label.Text = _phase switch { Phase.Focus => $"Focus {_round}/4", Phase.Break => L.T("休憩"), _ => L.T("長い休憩") };
+            if (_frame != null) _frame.BorderBrush = _running ? new SolidColorBrush(_phase == Phase.Focus ? Color.FromRgb(0xE8, 0x3A, 0x30) : Color.FromRgb(0x2E, 0xB8, 0x72)) : Brushes.Transparent;
+            if (Card != null) Card.ToolTip = L.T("ポモドーロ") + " · " + (_running ? L.T("実行中") : L.T("一時停止"));
+        }
+        StateChanged?.Invoke();
     }
 
     public override void Tick(int count)
@@ -394,6 +481,20 @@ public sealed class PomodoroBarWidget : BarWidget
         if (--_remaining <= 0) NextPhase();
         Refresh();
     }
+
+    internal void ToggleRun() { _running = !_running; Refresh(); }
+    internal void Reset() { _phase = Phase.Focus; _round = 1; _remaining = Seconds(_phase); _running = false; Refresh(); }
+    internal void Skip() { NextPhase(); Refresh(); }
+    internal void SetDurations(int focusMins, int breakMins)
+    {
+        _focusMins = focusMins;
+        _breakMins = breakMins;
+        if (!_running) _remaining = Seconds(_phase);
+        Refresh();
+    }
+
+    internal (Phase phase, int round, int remaining, int total, bool running, int focusMins, int breakMins) Snapshot() =>
+        (_phase, _round, _remaining, Seconds(_phase), _running, _focusMins, _breakMins);
 
     private void NextPhase()
     {
@@ -404,16 +505,177 @@ public sealed class PomodoroBarWidget : BarWidget
         _running = false; // 次は、自分で始めるまで待つ
     }
 
-    public override bool OnClick() { _running = !_running; Refresh(); return true; }
+    public override FrameworkElement? BuildDetailsView() => new PomodoroDetailsView(this);
 
     public override IEnumerable<MenuItemSpec> ExtraMenu() => new[]
     {
         MenuItemSpec.Header(L.T("ポモドーロ")),
-        new MenuItemSpec(_running ? "" : "", _running ? L.T("一時停止") : L.T("開始"), () => OnClick()),
-        new MenuItemSpec("", L.T("リセット"), () => { _phase = Phase.Focus; _round = 1; _remaining = Seconds(_phase); _running = false; Refresh(); }),
-        new MenuItemSpec("", L.T("次へ進む"), () => { NextPhase(); Refresh(); }),
+        new MenuItemSpec(_running ? "" : "", _running ? L.T("一時停止") : L.T("開始"), ToggleRun),
+        new MenuItemSpec("", L.T("リセット"), Reset),
+        new MenuItemSpec("", L.T("次へ進む"), Skip),
         MenuItemSpec.Separator,
     };
+}
+
+/// <summary>ポモドーロの Fluent ポップアップ（カウントダウン・開始/停止・集中/休憩時間設定）。</summary>
+internal sealed class PomodoroDetailsView : Border
+{
+    private readonly PomodoroBarWidget _owner;
+    private readonly Theme _t = Theme.Current;
+    private readonly TextBlock _phaseText, _roundText, _clockText, _playLabel, _playGlyph;
+    private readonly Tile _playBtn;
+    private readonly ColumnDefinition _colFill, _colRest;
+    private readonly Border _barFill;
+    private readonly List<(int mins, Tile tile)> _focusBtns = new(), _breakBtns = new();
+
+    public PomodoroDetailsView(PomodoroBarWidget owner)
+    {
+        _owner = owner;
+        Width = 340;
+        Padding = new Thickness(16, 14, 16, 14);
+        System.Windows.Documents.TextElement.SetForeground(this, _t.Text);
+
+        var body = new StackPanel();
+        Child = body;
+
+        _roundText = UiKit.Label("", 12, _t.TextSecondary);
+        _roundText.VerticalAlignment = VerticalAlignment.Center;
+        body.Children.Add(PopupKit.Header(L.T("ポモドーロ"), _roundText, new Thickness(2, 0, 2, 10)));
+
+        // メインタイマーカード
+        _phaseText = UiKit.Label("", 12, _t.AccentBrush, FontWeights.SemiBold);
+        _phaseText.HorizontalAlignment = HorizontalAlignment.Center;
+        _clockText = UiKit.Label("25:00", 44, _t.Text, FontWeights.SemiBold);
+        System.Windows.Documents.Typography.SetNumeralAlignment(_clockText, FontNumeralAlignment.Tabular);
+        _clockText.HorizontalAlignment = HorizontalAlignment.Center;
+        _clockText.Margin = new Thickness(0, 2, 0, 10);
+
+        _colFill = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) };
+        _colRest = new ColumnDefinition { Width = new GridLength(0.001, GridUnitType.Star) };
+        _barFill = new Border { Background = _t.AccentBrush, CornerRadius = new CornerRadius(2.5) };
+        var barGrid = new Grid { Height = 5, ColumnDefinitions = { _colFill, _colRest } };
+        barGrid.Children.Add(_barFill);
+        var track = new Border { Height = 5, Background = _t.ControlBorder, CornerRadius = new CornerRadius(2.5), Child = barGrid };
+
+        var timerStack = new StackPanel();
+        timerStack.Children.Add(_phaseText);
+        timerStack.Children.Add(_clockText);
+        timerStack.Children.Add(track);
+        body.Children.Add(PopupKit.Card(timerStack, new Thickness(16, 14, 16, 14), 10));
+
+        // 操作ボタン（開始/一時停止 ・ リセット ・ スキップ）
+        var ctrls = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        ctrls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ctrls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        ctrls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        _playGlyph = UiKit.Glyph("", 14, _t.OnAccent);
+        _playLabel = UiKit.Label(L.T("開始"), 13, _t.OnAccent, FontWeights.SemiBold);
+        _playLabel.Margin = new Thickness(8, 0, 0, 0);
+        var playInner = UiKit.Row(_playGlyph, _playLabel);
+        playInner.HorizontalAlignment = HorizontalAlignment.Center;
+        _playBtn = new Tile
+        {
+            Height = 36, CornerRadius = _t.Corner(8),
+            RestBackground = _t.AccentBrush, RestBorderBrush = _t.ControlBorder, IsAccent = true,
+            Child = playInner,
+        };
+        _playBtn.Click += _ => _owner.ToggleRun();
+        ctrls.Children.Add(_playBtn);
+
+        Tile SmallBtn(string glyph, string tip, Action act, int col)
+        {
+            var b = new Tile
+            {
+                Width = 36, Height = 36, Margin = new Thickness(6, 0, 0, 0), CornerRadius = _t.Corner(8),
+                RestBackground = _t.ControlFill, RestBorderBrush = _t.ControlBorder,
+                Child = UiKit.Glyph(glyph, 14, _t.Text), ToolTip = tip,
+            };
+            b.Click += _ => act();
+            Grid.SetColumn(b, col);
+            return b;
+        }
+        ctrls.Children.Add(SmallBtn("", L.T("リセット"), _owner.Reset, 1));
+        ctrls.Children.Add(SmallBtn("", L.T("次へ進む"), _owner.Skip, 2));
+        body.Children.Add(ctrls);
+
+        // 時間プリセット設定カード
+        var settingsStack = new StackPanel();
+        settingsStack.Children.Add(PresetRow(L.T("集中時間"), new[] { 15, 25, 50 }, _focusBtns, m => _owner.SetDurations(m, _owner.Snapshot().breakMins)));
+        var breakRow = PresetRow(L.T("休憩時間"), new[] { 5, 10, 15 }, _breakBtns, m => _owner.SetDurations(_owner.Snapshot().focusMins, m));
+        breakRow.Margin = new Thickness(0, 8, 0, 0);
+        settingsStack.Children.Add(breakRow);
+        var settingsCard = PopupKit.Card(settingsStack, new Thickness(12, 10, 12, 10), 10);
+        settingsCard.Margin = new Thickness(0, 10, 0, 0);
+        body.Children.Add(settingsCard);
+
+        Loaded += (_, _) => { _owner.StateChanged += Refresh; Refresh(); };
+        Unloaded += (_, _) => _owner.StateChanged -= Refresh;
+        Refresh();
+    }
+
+    private Grid PresetRow(string label, int[] choices, List<(int, Tile)> store, Action<int> onPick)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var lbl = UiKit.Label(label, 12, _t.TextSecondary);
+        lbl.VerticalAlignment = VerticalAlignment.Center;
+        g.Children.Add(lbl);
+        var pills = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (int m in choices)
+        {
+            int mins = m;
+            var t = new Tile
+            {
+                Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(4, 0, 0, 0),
+                CornerRadius = _t.Corner(6),
+                Child = UiKit.Label(L.F("{0}分", mins), 12, _t.Text),
+            };
+            t.Click += _ => onPick(mins);
+            pills.Children.Add(t);
+            store.Add((mins, t));
+        }
+        Grid.SetColumn(pills, 1);
+        g.Children.Add(pills);
+        return g;
+    }
+
+    private void Refresh()
+    {
+        var (phase, round, rem, total, running, fMins, bMins) = _owner.Snapshot();
+        _roundText.Text = $"Round {round}/4";
+        _phaseText.Text = phase switch
+        {
+            PomodoroBarWidget.Phase.Focus => L.T("集中"),
+            PomodoroBarWidget.Phase.Break => L.T("休憩"),
+            _ => L.T("長い休憩"),
+        };
+        _clockText.Text = $"{rem / 60:00}:{rem % 60:00}";
+        _playGlyph.Text = running ? "" : "";
+        _playLabel.Text = running ? L.T("一時停止") : L.T("開始");
+
+        double ratio = total > 0 ? Math.Clamp(rem / (double)total, 0, 1) : 0;
+        _colFill.Width = new GridLength(Math.Max(0.001, ratio), GridUnitType.Star);
+        _colRest.Width = new GridLength(Math.Max(0.001, 1 - ratio), GridUnitType.Star);
+
+        foreach (var (m, t) in _focusBtns)
+        {
+            bool sel = m == fMins;
+            t.RestBackground = sel ? _t.AccentBrush : _t.ControlFill;
+            t.RestBorderBrush = _t.ControlBorder;
+            t.IsAccent = sel;
+            if (t.Child is TextBlock tb) tb.Foreground = sel ? _t.OnAccent : _t.Text;
+        }
+        foreach (var (m, t) in _breakBtns)
+        {
+            bool sel = m == bMins;
+            t.RestBackground = sel ? _t.AccentBrush : _t.ControlFill;
+            t.RestBorderBrush = _t.ControlBorder;
+            t.IsAccent = sel;
+            if (t.Child is TextBlock tb) tb.Foreground = sel ? _t.OnAccent : _t.Text;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

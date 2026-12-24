@@ -167,15 +167,46 @@ public sealed class Theme
         };
     }
 
-    internal static Theme Build(Settings s)
+    internal static bool ResolveIsDark(Settings s)
     {
-        if (CurrentHighContrast() is { } palette) return HighContrast(s, palette);
-        bool dark = s.Theme switch
+        if (s.AutoThemeMode == AutoThemeMode.Sun)
+        {
+            var more = Weather.Cached(s.WeatherCity)?.More;
+            if (more != null && TryParseHm(more.Sunrise, out var sunrise) && TryParseHm(more.Sunset, out var sunset) && sunrise < sunset)
+            {
+                var now = DateTime.Now.TimeOfDay;
+                return now < sunrise || now >= sunset;
+            }
+        }
+        if (s.AutoThemeMode is AutoThemeMode.Schedule or AutoThemeMode.Sun)
+        {
+            if (TryParseHm(s.LightStartTime, out var light) && TryParseHm(s.DarkStartTime, out var darkTime))
+            {
+                var now = DateTime.Now.TimeOfDay;
+                if (light < darkTime) return now < light || now >= darkTime;
+                if (light > darkTime) return now >= darkTime && now < light;
+            }
+        }
+        return s.Theme switch
         {
             ThemeMode.Dark => true,
             ThemeMode.Light => false,
             _ => SystemIsDark(),
         };
+    }
+
+    private static bool TryParseHm(string? s, out TimeSpan result)
+    {
+        result = default;
+        if (string.IsNullOrWhiteSpace(s)) return false;
+        return TimeSpan.TryParse(s.Trim(), System.Globalization.CultureInfo.InvariantCulture, out result)
+            && result >= TimeSpan.Zero && result < TimeSpan.FromDays(1);
+    }
+
+    internal static Theme Build(Settings s)
+    {
+        if (CurrentHighContrast() is { } palette) return HighContrast(s, palette);
+        bool dark = ResolveIsDark(s);
         var accent = ParseColor(s.AccentColor) ?? SystemAccent();
 
         static SolidColorBrush B(byte a, byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromArgb(a, r, g, b)); x.Freeze(); return x; }

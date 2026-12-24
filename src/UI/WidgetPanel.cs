@@ -37,7 +37,7 @@ public sealed class WidgetPanel : ScrollViewer
     public event Action? LaunchedSomething;
 
     public static bool AnyEnabled(Settings s) =>
-        s.ShowWidgets && (s.WidgetClock || s.WidgetWeather || s.WidgetSystem || s.WidgetFolders || s.WidgetRecent || s.WidgetNotes);
+        s.ShowWidgets && (s.WidgetClock || s.WidgetWeather || s.WidgetSystem || s.WidgetFolders || s.WidgetRecent);
 
     public WidgetPanel(Settings settings)
     {
@@ -88,7 +88,7 @@ public sealed class WidgetPanel : ScrollViewer
             Border card = id switch
             {
                 "clock" => ClockCard(t), "weather" => WeatherCard(t), "system" => SystemCard(t),
-                "folders" => FoldersCard(t), "recent" => RecentCard(t), _ => NotesCard(t),
+                "folders" => FoldersCard(t), _ => RecentCard(t),
             };
             EnableReorder(card, id);
             stack.Children.Add(card);

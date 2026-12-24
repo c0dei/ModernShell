@@ -37,6 +37,7 @@ public sealed class SettingsWindow : Window
     private readonly Settings _s;
     private Page _page = Page.Taskbar;
     private string _query = "";
+    private string _newProfileName = "";
     /// <summary>検索結果を作っている間は、グループの見出しを付けずに行だけを並べる。</summary>
     private bool _flat;
     private bool _pickerOpen;
@@ -448,7 +449,7 @@ public sealed class SettingsWindow : Window
             var col = new StackPanel { Margin = new Thickness(8) };
             foreach (var id in _s.OrderedWidgets().Where(_s.IsWidgetEnabled).Take(4))
             {
-                string label = id switch { "clock" => "12:34", "weather" => "18°  " + L.T("快晴"), "system" => "CPU 23%", "folders" => L.T("フォルダー"), "recent" => L.T("最近使ったファイル"), _ => L.T("メモ") };
+                string label = id switch { "clock" => "12:34", "weather" => "18°  " + L.T("快晴"), "system" => "CPU 23%", "folders" => L.T("フォルダー"), _ => L.T("最近使ったファイル") };
                 var card = new Border { Height = 34, CornerRadius = T.Corner(6), Background = T.Hover, BorderBrush = T.Stroke, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 6), Child = Txt(label, 10) };
                 ((FrameworkElement)card.Child).VerticalAlignment = VerticalAlignment.Center;
                 ((FrameworkElement)card.Child).Margin = new Thickness(10, 0, 0, 0);
@@ -670,8 +671,7 @@ public sealed class SettingsWindow : Window
                 "weather" => (L.T("天気"), L.T("Open-Meteo（無料・登録不要）から取得します。地点の名前が送信されます")),
                 "system" => (L.T("システム"), L.T("CPU・メモリ・ディスクの使用状況")),
                 "folders" => (L.T("フォルダー"), L.T("ドキュメント・ダウンロードなどへのショートカット")),
-                "recent" => (L.T("最近使ったファイル"), ""),
-                _ => (L.T("メモ"), L.T("書いた内容は自動で保存されます")),
+                _ => (L.T("最近使ったファイル"), ""),
             };
             p.Children.Add(WidgetRow(id, title, desc, i, order.Count, on));
             if (id == "weather")
@@ -767,7 +767,11 @@ public sealed class SettingsWindow : Window
         var dim = T.TextSecondary;
         return id switch
         {
-            "system" => Card(Row(Ring(26, T.AccentBrush, 23, "23"), Pad(Ring(26, green, 58, "58"), 6)), 8),
+            "cpu" => Card(Ring(26, T.AccentBrush, 23, "23"), 10),
+            "memory" => Card(Ring(26, green, 58, "58"), 10),
+            "disk" => Card(Ring(26, new SolidColorBrush(Color.FromRgb(0x6A, 0xB0, 0x4C)), 4, "4"), 10),
+            "gpu" => Card(Ring(26, new SolidColorBrush(Color.FromRgb(0x9B, 0x6B, 0xDF)), 19, "19"), 10),
+            "mic" => Card(UiKit.Glyph("\uE720", 17), 12),
             "network" => Card(Row(UiKit.Glyph("", 18), Pad(Txt("イーサネット", 12), 8)), 10),
             "netspeed" => Card(Row(
                 Ring(30, new SolidColorBrush(NetSpeedColors.Down), 40, "", NetSpeedColors.DownGlyph), Col(6, Txt("156", 13), Txt("Kb/s", 10, dim, FontWeights.Normal)),
@@ -926,6 +930,20 @@ public sealed class SettingsWindow : Window
             (L.T("ライト"), "", _s.Theme == ThemeMode.Light, () => _s.Theme = ThemeMode.Light, Art.ThemeLight),
             (L.T("ダーク"), "", _s.Theme == ThemeMode.Dark, () => _s.Theme = ThemeMode.Dark, Art.ThemeDark),
         }, true));
+        var autoThemeChildren = new List<Border>
+        {
+            DropDownRow(L.T("時間帯による自動切り替え"), L.T("オンにすると上のモード設定より優先してライトとダークを切り替えます"),
+                new[] { ("Off", L.T("オフ")), ("Sun", L.T("日の出・日の入りに合わせる")), ("Schedule", L.T("時刻を指定する")) },
+                _s.AutoThemeMode.ToString(), v => _s.AutoThemeMode = Enum.Parse<AutoThemeMode>(v)),
+        };
+        if (_s.AutoThemeMode == AutoThemeMode.Schedule)
+        {
+            autoThemeChildren.Add(TextRow(L.T("ライトにする時刻"), L.T("HH:mm 形式（例: 06:30）"), _s.LightStartTime,
+                v => { if (TimeSpan.TryParse(v.Trim(), out _)) _s.LightStartTime = v.Trim(); }));
+            autoThemeChildren.Add(TextRow(L.T("ダークにする時刻"), L.T("HH:mm 形式（例: 18:30）"), _s.DarkStartTime,
+                v => { if (TimeSpan.TryParse(v.Trim(), out _)) _s.DarkStartTime = v.Trim(); }));
+        }
+        Group(p, "\uE708", L.T("自動切り替え"), L.T("日の出・日の入りや指定した時刻でライトとダークを自動で切り替えます"), autoThemeChildren.ToArray());
 
         p.Children.Add(Section(L.T("アクセント カラー")));
         p.Children.Add(Swatches());
@@ -1001,8 +1019,40 @@ public sealed class SettingsWindow : Window
                 _s.SaveQuiet();
                 if (Confirm(L.T("ModernShell を再起動して反映しますか？"))) RestartRequested?.Invoke();
             }, true, "\uE950"));
+        p.Children.Add(ToggleRow(L.T("ゲーム モード（全画面時は更新を一時停止）"),
+            L.T("全画面アプリやゲームの実行中はウィジェットや状態の定期更新を止めて負荷を抑えます"),
+            _s.GameModeOnFullscreen, v => _s.GameModeOnFullscreen = v, true, "\uE7FC"));
 
         p.Children.Add(Section(L.T("設定の管理")));
+        var profileChildren = new List<Border>
+        {
+            TextRow(L.T("新しいプロファイル名"), L.T("空のまま保存すると自動で名前が付きます"), _newProfileName, v => _newProfileName = v),
+            ButtonRow(L.T("現在の設定を保存"), L.T("タスクバー・ウィジェット・外観をプロファイルとして保存します"), L.T("保存"), () =>
+            {
+                var name = string.IsNullOrWhiteSpace(_newProfileName) ? $"Profile {_s.Profiles.Count + 1}" : _newProfileName.Trim();
+                _newProfileName = "";
+                _s.SaveProfile(name);
+                Commit();
+            }, accent: true),
+        };
+        foreach (var name in _s.Profiles.Keys.OrderBy(k => k, StringComparer.CurrentCultureIgnoreCase))
+        {
+            bool active = name == _s.ActiveProfile;
+            profileChildren.Add(ButtonRow(name, active ? L.T("現在適用中") : L.T("このプロファイルを適用します"), L.T("適用"), () =>
+            {
+                _s.ApplyProfile(name);
+                Commit();
+            }, accent: active));
+            profileChildren.Add(ButtonRow(L.F("「{0}」を削除", name), "", L.T("削除"), () =>
+            {
+                if (Confirm(L.F("プロファイル「{0}」を削除しますか？", name)))
+                {
+                    _s.DeleteProfile(name);
+                    Commit();
+                }
+            }));
+        }
+        Group(p, "\uE8F1", L.T("レイアウト プロファイル"), L.T("タスクバーや外観のレイアウトを保存してトレイ メニューやここから切り替えられます"), profileChildren.ToArray());
         Group(p, "", L.T("バックアップ"), L.T("設定（ピン留め・並び順・アイコンを含む）を 1 つのファイルに保存して、別の PC に移したり元に戻したりできます"),
             ButtonRow(L.T("設定を書き出す"), L.T("settings.json を好きな場所に保存します"), L.T("書き出す"), ExportSettings),
             ButtonRow(L.T("設定を読み込む"), L.T("書き出したファイルで今の設定を置き換えて、ModernShell を再起動します"), L.T("読み込む"), ImportSettings),

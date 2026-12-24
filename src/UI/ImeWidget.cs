@@ -97,7 +97,7 @@ internal sealed class ImeDetailsView : Border
     private readonly Theme _t = Theme.Current;
     private readonly IntPtr _ime = ImeControl.Read().Ime; // 開いた時点の前面のアプリの IME（操作中に前面が変わっても対象を間違えない）
     private readonly TextBlock _current;
-    private readonly List<(ImeMode Mode, Border Frame, Border Box, TextBlock Glyph, TextBlock Check)> _rows = new();
+    private readonly List<(ImeMode Mode, Border Frame, Border Box, TextBlock Glyph)> _rows = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _soon = new() { Interval = TimeSpan.FromMilliseconds(120) };
 
@@ -137,28 +137,20 @@ internal sealed class ImeDetailsView : Border
             var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) };
             texts.Children.Add(UiKit.Label(ImeLook.Name(mode), 15, _t.Text, FontWeights.SemiBold));
             texts.Children.Add(UiKit.Label(subText, 12, _t.TextSecondary));
-            var check = UiKit.Glyph("", 14, _t.AccentBrush);
-            check.Visibility = Visibility.Collapsed;
 
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.Children.Add(box);
             Grid.SetColumn(texts, 1);
             grid.Children.Add(texts);
-            Grid.SetColumn(check, 2);
-            grid.Children.Add(check);
 
-            var row = new Tile { Padding = new Thickness(8, 6, 12, 6), Margin = new Thickness(0, 1, 0, 1), CornerRadius = _t.Corner(10), Child = grid };
+            var row = new Tile { Padding = new Thickness(8, 6, 12, 6), Margin = new Thickness(0), CornerRadius = _t.Corner(10), BorderThickness = new Thickness(0), Child = grid };
             var m = mode;
             row.Click += _ => { ImeControl.SetMode(_ime, m); Soon(); };
-            // 選んでいるモードの背景と枠は、ホバーで書き換わる Tile ではなく外側の枠に付ける
-            var frame = new Border { CornerRadius = _t.Corner(10), BorderThickness = new Thickness(1), Margin = new Thickness(0, 1, 0, 1), Child = row, BorderBrush = Brushes.Transparent };
-            row.Margin = new Thickness(0);
-            row.BorderThickness = new Thickness(0);
+            var frame = new Border { CornerRadius = _t.Corner(10), Margin = new Thickness(0, 1, 0, 1), Child = row };
             body.Children.Add(frame);
-            _rows.Add((mode, frame, box, g, check));
+            _rows.Add((mode, frame, box, g));
         }
 
 
@@ -195,12 +187,10 @@ internal sealed class ImeDetailsView : Border
         var s = ImeControl.Read();
         _current.Text = s.Japanese ? ImeLook.Name(s.Mode) : s.Text;
         var onInk = ImeLook.OnAccent(_t);
-        foreach (var (mode, row, box, glyph, check) in _rows)
+        foreach (var (mode, row, box, glyph) in _rows)
         {
             bool sel = s.Japanese && s.Mode == mode;
-            row.Background = sel ? ImeLook.AccentTint(_t, _t.IsDark ? (byte)0x26 : (byte)0x18) : Brushes.Transparent;
-            row.BorderBrush = sel ? _t.AccentBrush : Brushes.Transparent;
-            check.Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
+            row.Background = sel ? ImeLook.AccentTint(_t, _t.IsDark ? (byte)0x1E : (byte)0x14) : Brushes.Transparent;
             if (mode != ImeMode.Direct) box.Background = sel ? _t.AccentBrush : _t.ControlFill;
             glyph.Foreground = sel && mode != ImeMode.Direct ? onInk : _t.Text;
             row.IsEnabled = s.Usable;

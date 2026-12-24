@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 namespace ModernShell.Core;
 
 public enum ThemeMode { System, Light, Dark }
+public enum AutoThemeMode { Off, Sun, Schedule }
 public enum TaskbarAlignment { Center, Left, AllCenter }
 /// <summary>
 /// タスクバーの大きさ（3 段階）。バーの高さ（縦のバーでは幅）・ボタンの高さ・アプリ アイコンの大きさは、この段階で一緒に決まる。
@@ -58,6 +59,8 @@ public enum NowPlayingWavePlacement { Right, Overlay }
 public enum TaskbarFolderStyle { Grid, Stack }
 /// <summary>ウィンドウが複数あるときのプレビューの並べ方。Row: 横並び / Stack: 1 つを手前に出して重ね、切り替えて見る。</summary>
 public enum PreviewLayout { Row, Stack }
+/// <summary>音量ウィジェットの見た目（横のバー）。</summary>
+public enum VolumeStyle { VerticalBar, IconNumber, HorizontalSlider, Ring, Underline, Equalizer, Tile, IconOnly }
 /// <summary>スタート・タスクバーのピン留めのフォルダー（Items はアプリの ID）。</summary>
 public sealed class PinnedFolder
 {
@@ -202,8 +205,18 @@ public sealed class Settings
     /// <summary>音楽や動画を再生中のアプリのプレビューに、前の曲・再生/一時停止・次の曲のボタンを出す。</summary>
     public bool ShowPreviewMediaControls { get; set; } = true;
     public NowPlayingStyle NowPlayingStyle { get; set; } = NowPlayingStyle.Standard;
-    /// <summary>CPU・メモリのウィジェットの見た目。</summary>
+    /// <summary>CPU・メモリのウィジェットの見た目（旧設定互換用）。</summary>
     public SystemStyle SystemWidgetStyle { get; set; } = SystemStyle.Ring;
+    /// <summary>CPU ウィジェットの見た目。</summary>
+    public SystemStyle CpuWidgetStyle { get; set; } = SystemStyle.Ring;
+    /// <summary>メモリ ウィジェットの見た目。</summary>
+    public SystemStyle MemoryWidgetStyle { get; set; } = SystemStyle.Ring;
+    /// <summary>ディスク ウィジェットの見た目。</summary>
+    public SystemStyle DiskWidgetStyle { get; set; } = SystemStyle.Ring;
+    /// <summary>GPU ウィジェットの見た目。</summary>
+    public SystemStyle GpuWidgetStyle { get; set; } = SystemStyle.Ring;
+    /// <summary>音量ウィジェットの見た目。</summary>
+    public VolumeStyle VolumeWidgetStyle { get; set; } = VolumeStyle.VerticalBar;
     /// <summary>通信速度のウィジェットの見た目。</summary>
     public NetSpeedStyle NetSpeedWidgetStyle { get; set; } = NetSpeedStyle.Ring;
     /// <summary>タスク ビューのウィジェットの見た目。</summary>
@@ -249,6 +262,12 @@ public sealed class Settings
 
     // --- 外観 ---
     public ThemeMode Theme { get; set; } = ThemeMode.System;
+    /// <summary>時間帯・日の出/日の入りによる自動テーマ切り替え。</summary>
+    public AutoThemeMode AutoThemeMode { get; set; } = AutoThemeMode.Off;
+    /// <summary>自動テーマ（時刻指定）でライトモードにする時刻 (HH:mm)。</summary>
+    public string LightStartTime { get; set; } = "06:30";
+    /// <summary>自動テーマ（時刻指定）でダークモードにする時刻 (HH:mm)。</summary>
+    public string DarkStartTime { get; set; } = "18:30";
     /// <summary>空ならシステムのアクセントカラー。#RRGGBB 形式。</summary>
     public string AccentColor { get; set; } = "";
     public double CornerRadius { get; set; } = 8;
@@ -276,7 +295,7 @@ public sealed class Settings
     /// <summary>ウィジェットの並び順（clock / weather / system / folders / recent / notes）。</summary>
     public List<string> WidgetOrder { get; set; } = new(WidgetIds);
 
-    public static readonly string[] WidgetIds = { "clock", "weather", "system", "folders", "recent", "notes" };
+    public static readonly string[] WidgetIds = { "clock", "weather", "system", "folders", "recent" };
 
     /// <summary>保存された並び順を正規化（未知の ID を除き、足りない ID を末尾に補う）。</summary>
     public List<string> OrderedWidgets()
@@ -289,7 +308,7 @@ public sealed class Settings
     public bool IsWidgetEnabled(string id) => id switch
     {
         "clock" => WidgetClock, "weather" => WidgetWeather, "system" => WidgetSystem,
-        "folders" => WidgetFolders, "recent" => WidgetRecent, "notes" => WidgetNotes, _ => false,
+        "folders" => WidgetFolders, "recent" => WidgetRecent, _ => false,
     };
 
     public void SetWidgetEnabled(string id, bool on)
@@ -338,6 +357,38 @@ public sealed class Settings
     public string Language { get; set; } = "";
     /// <summary>タスクバー・スタートメニュー・メニューの文字のフォント。空なら標準（Segoe UI Variable）。設定画面には使わない。</summary>
     public string UiFont { get; set; } = "";
+    /// <summary>全画面アプリ実行中はウィジェットや状態の定期更新を一時停止する（ゲームモード）。</summary>
+    public bool GameModeOnFullscreen { get; set; } = true;
+    /// <summary>保存されたレイアウト／外観プロファイル。</summary>
+    public Dictionary<string, LayoutProfile> Profiles { get; set; } = new();
+    /// <summary>最後に適用または保存したプロファイル名（空なら未選択）。</summary>
+    public string ActiveProfile { get; set; } = "";
+
+    public void SaveProfile(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return;
+        name = name.Trim();
+        Profiles[name] = LayoutProfile.Capture(this);
+        ActiveProfile = name;
+        Save();
+    }
+
+    public bool ApplyProfile(string name)
+    {
+        if (!Profiles.TryGetValue(name, out var p)) return false;
+        p.ApplyTo(this);
+        ActiveProfile = name;
+        Save();
+        return true;
+    }
+
+    public bool DeleteProfile(string name)
+    {
+        if (!Profiles.Remove(name)) return false;
+        if (ActiveProfile == name) ActiveProfile = "";
+        Save();
+        return true;
+    }
 
     // ---------------------------------------------------------------
     [JsonIgnore]
@@ -560,6 +611,27 @@ public sealed class Settings
             }
             if (!root.TryGetProperty(nameof(TrayWidgetAdded), out _) && !s.BarWidgets.Contains("tray"))
                 s.BarWidgets.Add("tray");
+            // 統合版 "system" (CPU・メモリ) を廃止し、個別の "cpu" / "memory" に移行
+            if (!root.TryGetProperty(nameof(CpuWidgetStyle), out _)) s.CpuWidgetStyle = s.SystemWidgetStyle;
+            if (!root.TryGetProperty(nameof(MemoryWidgetStyle), out _)) s.MemoryWidgetStyle = s.SystemWidgetStyle;
+            if (!root.TryGetProperty(nameof(DiskWidgetStyle), out _)) s.DiskWidgetStyle = s.SystemWidgetStyle;
+            if (!root.TryGetProperty(nameof(GpuWidgetStyle), out _)) s.GpuWidgetStyle = s.SystemWidgetStyle;
+            if (s.BarWidgets.IndexOf("system") is int sysIdx and >= 0)
+            {
+                s.BarWidgets.RemoveAt(sysIdx);
+                s.BarWidgetZones.TryGetValue("system", out var sysZone);
+                s.BarWidgetZones.Remove("system");
+                if (!s.BarWidgets.Contains("memory"))
+                {
+                    s.BarWidgets.Insert(sysIdx, "memory");
+                    if (sysZone != null) s.BarWidgetZones["memory"] = sysZone;
+                }
+                if (!s.BarWidgets.Contains("cpu"))
+                {
+                    s.BarWidgets.Insert(sysIdx, "cpu");
+                    if (sysZone != null) s.BarWidgetZones["cpu"] = sysZone;
+                }
+            }
             if (!root.TryGetProperty(nameof(StartMenuBackground), out _))
             {
                 if (Old("Backdrop") == "Solid") s.StartMenuBackground = SurfaceStyle.Solid;
@@ -674,6 +746,70 @@ internal static class Log
             }
         }
         catch { /* ログ失敗は握りつぶす */ }
+    }
+}
+
+/// <summary>タスクバー・外観・ウィジェット構成のスナップショット。</summary>
+public sealed class LayoutProfile
+{
+    public TaskbarEdge TaskbarEdge { get; set; } = TaskbarEdge.Bottom;
+    public TaskbarSize TaskbarSize { get; set; } = TaskbarSize.Medium;
+    public TaskbarAlignment TaskbarAlignment { get; set; } = TaskbarAlignment.Center;
+    public TaskbarStyle TaskbarStyle { get; set; } = TaskbarStyle.Band;
+    public bool TaskbarPill { get; set; } = false;
+    public bool AutoHideTaskbar { get; set; } = false;
+    public List<string> BarWidgets { get; set; } = new();
+    public Dictionary<string, string> BarWidgetZones { get; set; } = new();
+    public ThemeMode Theme { get; set; } = ThemeMode.System;
+    public AutoThemeMode AutoThemeMode { get; set; } = AutoThemeMode.Off;
+    public string AccentColor { get; set; } = "";
+    public double CornerRadius { get; set; } = 8;
+    public SurfaceStyle TaskbarBackground { get; set; } = SurfaceStyle.Blur;
+    public int TaskbarOpacity { get; set; } = 60;
+    public SurfaceStyle StartMenuBackground { get; set; } = SurfaceStyle.Blur;
+    public int StartMenuOpacity { get; set; } = 70;
+    public BarTintMode TaskbarTint { get; set; } = BarTintMode.Theme;
+
+    public static LayoutProfile Capture(Settings s) => new()
+    {
+        TaskbarEdge = s.TaskbarEdge,
+        TaskbarSize = s.TaskbarSize,
+        TaskbarAlignment = s.TaskbarAlignment,
+        TaskbarStyle = s.TaskbarStyle,
+        TaskbarPill = s.TaskbarPill,
+        AutoHideTaskbar = s.AutoHideTaskbar,
+        BarWidgets = new List<string>(s.BarWidgets),
+        BarWidgetZones = new Dictionary<string, string>(s.BarWidgetZones),
+        Theme = s.Theme,
+        AutoThemeMode = s.AutoThemeMode,
+        AccentColor = s.AccentColor,
+        CornerRadius = s.CornerRadius,
+        TaskbarBackground = s.TaskbarBackground,
+        TaskbarOpacity = s.TaskbarOpacity,
+        StartMenuBackground = s.StartMenuBackground,
+        StartMenuOpacity = s.StartMenuOpacity,
+        TaskbarTint = s.TaskbarTint,
+    };
+
+    public void ApplyTo(Settings s)
+    {
+        s.TaskbarEdge = TaskbarEdge;
+        s.TaskbarSize = TaskbarSize;
+        s.TaskbarAlignment = TaskbarAlignment;
+        s.TaskbarStyle = TaskbarStyle;
+        s.TaskbarPill = TaskbarPill;
+        s.AutoHideTaskbar = AutoHideTaskbar;
+        s.BarWidgets = new List<string>(BarWidgets);
+        s.BarWidgetZones = new Dictionary<string, string>(BarWidgetZones);
+        s.Theme = Theme;
+        s.AutoThemeMode = AutoThemeMode;
+        s.AccentColor = AccentColor;
+        s.CornerRadius = CornerRadius;
+        s.TaskbarBackground = TaskbarBackground;
+        s.TaskbarOpacity = TaskbarOpacity;
+        s.StartMenuBackground = StartMenuBackground;
+        s.StartMenuOpacity = StartMenuOpacity;
+        s.TaskbarTint = TaskbarTint;
     }
 }
 
