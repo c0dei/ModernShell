@@ -71,11 +71,31 @@ public static class MicaLike
     {
         StallDetector.Phase = "blur: refresh";
         if (_loading) return;
-        var wall = VirtualDesktops.List().FirstOrDefault(d => d.IsCurrent)?.Wallpaper;
-        var (style, tile, fill) = WallpaperStyle();
-        var screen = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-        string stamp = wall != null && File.Exists(wall) ? File.GetLastWriteTimeUtc(wall).Ticks.ToString() : "";
-        var key = $"{wall}|{stamp}|{style}|{tile}|{fill}|{screen.Width}x{screen.Height}";
+        if (_checking) return;
+        _checking = true;
+        var ui = Dispatcher.CurrentDispatcher;
+        // レジストリ・ファイル・画面の情報を読むので UI スレッドでは読まない（壁紙がネットワーク上にあっても UI が止まらないように）
+        Task.Run(() =>
+        {
+            var wall = VirtualDesktops.List().FirstOrDefault(d => d.IsCurrent)?.Wallpaper;
+            var (style, tile, fill) = WallpaperStyle();
+            var screen = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            string stamp = wall != null && File.Exists(wall) ? File.GetLastWriteTimeUtc(wall).Ticks.ToString() : "";
+            return (wall, style, tile, fill, screen, key: $"{wall}|{stamp}|{style}|{tile}|{fill}|{screen.Width}x{screen.Height}");
+        }).ContinueWith(t => ui.BeginInvoke(() =>
+        {
+            _checking = false;
+            if (t.Exception != null) { Log.Error("mica-like check", t.Exception); return; }
+            var (wall, style, tile, fill, screen, key) = t.Result;
+            Apply(force, wall, style, tile, fill, screen, key);
+        }), TaskScheduler.Default);
+    }
+
+    private static bool _checking;
+
+    private static void Apply(bool force, string? wall, int style, bool tile, Color fill, System.Drawing.Rectangle screen, string key)
+    {
+        if (_loading) return;
         if (!force && key == _key) return;
         _key = key;
         _loading = true;

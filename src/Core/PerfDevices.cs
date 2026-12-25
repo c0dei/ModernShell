@@ -109,7 +109,31 @@ internal static class PerfDevices
         return h;
     }
 
+    private static readonly object _diskSampleLock = new();
+
+    /// <summary>
+    /// ディスクのカウンター（1 台あたり 4 本）を破棄する。詳細ビューを閉じたときに呼ぶ（開いている間だけ持つ）。
+    /// 失敗の記録も消すので、次に開いたときにやり直せる（USB ディスクの抜き差しなどのあとでも復帰する）。
+    /// </summary>
+    public static void ReleaseDiskCounters()
+    {
+        lock (_diskSampleLock)
+        {
+            foreach (var c in _diskCounters.Values)
+            {
+                try { c.active.Dispose(); c.read.Dispose(); c.write.Dispose(); c.resp.Dispose(); } catch { }
+            }
+            _diskCounters.Clear();
+            _diskCountersFailed = false;
+        }
+    }
+
     public static void SampleDisks()
+    {
+        lock (_diskSampleLock) SampleDisksCore();
+    }
+
+    private static void SampleDisksCore()
     {
         var disks = GetDisks();
         if (disks.Count == 0 || _diskCountersFailed) return;

@@ -24,7 +24,7 @@ public sealed class WindowsPins : IDisposable
 
     private readonly AppCatalog _catalog;
     private readonly FileSystemWatcher? _watcher;
-    private readonly Timer _poll;
+    private Timer? _poll;
     private string _lastSignature = "";
 
     public IReadOnlyList<AppEntry> Apps { get; private set; } = Array.Empty<AppEntry>();
@@ -46,8 +46,51 @@ public sealed class WindowsPins : IDisposable
         }
         catch (Exception ex) { Log.Error("pins watcher", ex); }
         // 並び替えはレジストリだけが変わるので、軽くポーリングして差分があれば更新する
-        _poll = new Timer(_ => Refresh(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        // レジストリの変更通知で待つ（5 秒ごとのポーリングをやめて、何も変わらない間は起きないようにする）。
+        // 通知が使えないとき（キーが開けないなど）だけ、従来どおり軽くポーリングする
+        if (!StartRegistryWatch())
+            _poll = new Timer(_ => Refresh(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         _catalog.Changed += OnCatalogChanged;
+    }
+
+    private readonly ManualResetEventSlim _stop = new(false);
+    private Thread? _watchThread;
+
+    [DllImport("advapi32.dll")]
+    private static extern int RegNotifyChangeKeyValue(Microsoft.Win32.SafeHandles.SafeRegistryHandle hKey, bool watchSubtree, uint filter, IntPtr hEvent, bool asynchronous);
+
+    private bool StartRegistryWatch()
+    {
+        try
+        {
+            var key = Registry.CurrentUser.OpenSubKey(TaskbandKey);
+            if (key == null) return false;
+            _watchThread = new Thread(() =>
+            {
+                using (key)
+                using (var changed = new ManualResetEvent(false))
+                {
+                    var handles = new WaitHandle[] { changed, _stop.WaitHandle };
+                    while (!_stop.IsSet)
+                    {
+                        changed.Reset();
+                        // 0x1 = 名前の変更、0x4 = 値の書き換え
+                        if (RegNotifyChangeKeyValue(key.Handle, false, 0x1 | 0x4, changed.SafeWaitHandle.DangerousGetHandle(), true) != 0)
+                        {
+                            Log.Warn("pins: registry watch failed; falling back to polling");
+                            _poll ??= new Timer(_ => Refresh(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+                            return;
+                        }
+                        if (WaitHandle.WaitAny(handles) != 0) return;
+                        if (_stop.Wait(300)) return; // 続けて書き換えられることがあるので、少し待ってから読み直す
+                        Refresh();
+                    }
+                }
+            }) { IsBackground = true, Name = "PinsRegistryWatch" };
+            _watchThread.Start();
+            return true;
+        }
+        catch (Exception ex) { Log.Error("pins registry watch", ex); return false; }
     }
 
     private readonly object _gate = new();
@@ -224,7 +267,8 @@ public sealed class WindowsPins : IDisposable
     public void Dispose()
     {
         _catalog.Changed -= OnCatalogChanged;
-        _poll.Dispose();
+        _stop.Set();
+        _poll?.Dispose();
         _watcher?.Dispose();
     }
 }

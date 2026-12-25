@@ -69,7 +69,7 @@ public static class StallDetector
                     long nextReport = 1000;
                     while (op.Status is DispatcherOperationStatus.Pending or DispatcherOperationStatus.Executing)
                     {
-                        Thread.Sleep(100);
+                        Thread.Sleep(200);
                         if (sw.ElapsedMilliseconds < nextReport) continue;
                         // 止まっている間も 2 秒ごとに、今何の処理中かを記録する（変わったときだけ）
                         nextReport += 2000;
@@ -88,7 +88,7 @@ public static class StallDetector
                         Log.Info($"ui stall: recovered after {sw.ElapsedMilliseconds} ms (phase at start: {atDetection}, now: {Phase})");
                 }
                 catch { }
-                Thread.Sleep(250);
+                Thread.Sleep(500); // 常時動くので、アイドル時のウェイクアップを減らす間隔にする
             }
         }) { IsBackground = true, Name = "StallDetector" }.Start();
     }

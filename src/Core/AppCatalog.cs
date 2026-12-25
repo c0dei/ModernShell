@@ -99,6 +99,10 @@ public sealed class AppCatalog
         return hits.Count == 1 ? hits[0] : null;
     }
 
+    private string _signature = "";
+    /// <summary>直近の読み込みで一覧が変わったか（最初の読み込みは変わった扱い）。</summary>
+    public bool LastLoadChanged { get; private set; } = true;
+
     public Task LoadAsync()
     {
         // Shell.Application は STA を要求するので専用スレッドで列挙する
@@ -108,6 +112,12 @@ public sealed class AppCatalog
             try
             {
                 var (list, aliases) = Enumerate();
+                // 前回と同じ一覧なら、置き換えも通知も後片付けもしない（10 分ごとの再読み込みで毎回 GC を回さないように）
+                var signature = string.Join("\n", list.Select(a => a.Id + "|" + a.Name + "|" + a.ExePath + "|" + a.Folder));
+                bool same = signature == _signature;
+                _signature = signature;
+                LastLoadChanged = !same;
+                if (same) { tcs.SetResult(); return; }
                 _apps = list;
                 // まとめて消えた重複エントリの ID でも、残したエントリが見つかるようにする（ピン留めが消えないように）
                 _byId = aliases;
@@ -138,7 +148,12 @@ public sealed class AppCatalog
             return w;
         }).ToArray();
         // ストアアプリのインストールはフォルダ監視では拾えないため、定期的にも再読み込みする
-        _debounce = new Timer(async _ => { await LoadAsync(); Changed?.Invoke(); }, null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(10));
+        _debounce = new Timer(async _ =>
+        {
+            // async のタイマー処理から例外が漏れるとプロセスごと落ちるので、ここで止める
+            try { await LoadAsync(); if (LastLoadChanged) Changed?.Invoke(); }
+            catch (Exception ex) { Log.Error("apps reload", ex); }
+        }, null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(10));
     }
 
     private void Kick() => _debounce?.Change(TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(10));

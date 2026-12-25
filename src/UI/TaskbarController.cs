@@ -139,10 +139,12 @@ public sealed partial class TaskbarController : IDisposable
         if (_settings.GameModeOnFullscreen && _reservation.IsFullscreenAppActive)
         {
             _status.Stop();
+            _sweep?.Stop(); // ゲーム中はウィンドウの定期確認も止める
         }
         else if (!_status.IsEnabled)
         {
             _status.Start();
+            if (_sweep is { IsEnabled: false }) _sweep.Start();
             UpdateStatus();
             UpdateBarWidgets();
         }

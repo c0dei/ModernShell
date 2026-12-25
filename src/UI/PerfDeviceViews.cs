@@ -224,7 +224,7 @@ public sealed class DiskDetailsView : Border
 
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => TickRefresh(), Dispatcher);
         Loaded += (_, _) => { TickRefresh(); _timer.Start(); };
-        Unloaded += (_, _) => _timer.Stop();
+        Unloaded += (_, _) => { _timer.Stop(); Task.Run(PerfDevices.ReleaseDiskCounters); }; // 閉じたら、パフォーマンス カウンターも手放す
     }
 
     private void BuildLayout()

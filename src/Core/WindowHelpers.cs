@@ -124,17 +124,18 @@ internal static class ProcessAumid
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetApplicationUserModelId(IntPtr hProcess, ref uint length, StringBuilder? id);
 
-    private static readonly Dictionary<IntPtr, string?> Cache = new();
+    // HWND は再利用されるので、プロセス ID も覚えておき、別のプロセスの同じ番号なら読み直す
+    private static readonly Dictionary<IntPtr, (uint pid, string? aumid)> Cache = new();
 
     public static string? Get(IntPtr hwnd)
     {
         lock (Cache)
         {
-            if (Cache.TryGetValue(hwnd, out var cached)) return cached;
+            Win32.GetWindowThreadProcessId(hwnd, out var pid);
+            if (Cache.TryGetValue(hwnd, out var cached) && cached.pid == pid) return cached.aumid;
             string? result = null;
             try
             {
-                Win32.GetWindowThreadProcessId(hwnd, out var pid);
                 var h = Win32.OpenProcess(Win32.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
                 if (h != IntPtr.Zero)
                 {
@@ -149,7 +150,7 @@ internal static class ProcessAumid
             }
             catch { }
             if (Cache.Count > 2000) Cache.Clear();
-            Cache[hwnd] = result;
+            Cache[hwnd] = (pid, result);
             return result;
         }
     }
