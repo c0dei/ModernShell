@@ -23,7 +23,9 @@ public sealed partial class TaskbarController
     {
         public required string Screen;
         public required AppBarReservation Reservation;
+        public AppBarReservation? TopReservation;
         public required BarSurface Surface;
+        public BarSurface? TopSurface;
         public required StackPanel Apps;
         public required TextBlock Time, Date;
         public MagnifyEngine? Magnify;
@@ -74,38 +76,101 @@ public sealed partial class TaskbarController
         {
             string name = screen.DeviceName;
             var apps = new StackPanel { Orientation = Flow, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-            var time = UiKit.Label("", 13, t.Text);
-            var date = UiKit.Label("", 11, t.TextSecondary);
-            var clock = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) };
+            bool compactClock = DockMode && StatusTileH < 28;
+            var time = UiKit.Label("", DockMode ? (compactClock ? 11 : 12) : 13, t.Text, DockMode ? FontWeights.SemiBold : FontWeights.Normal);
+            var date = UiKit.Label("", DockMode ? (compactClock ? 10.5 : 11) : 11, t.TextSecondary);
+            var clock = new StackPanel
+            {
+                Orientation = DockMode ? Orientation.Horizontal : Orientation.Vertical,
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(6, 0, 6, 0),
+            };
             time.HorizontalAlignment = date.HorizontalAlignment = HorizontalAlignment.Center;
             time.TextAlignment = date.TextAlignment = TextAlignment.Center;
-            clock.Children.Add(time);
-            if (!Vertical) clock.Children.Add(date);
+            if (DockMode)
+            {
+                date.Margin = new Thickness(0, 0, compactClock ? 4 : 6, 0);
+                date.VerticalAlignment = time.VerticalAlignment = VerticalAlignment.Center;
+                clock.Children.Add(date);
+                clock.Children.Add(time);
+            }
+            else
+            {
+                clock.Children.Add(time);
+                if (!Vertical) clock.Children.Add(date);
+            }
             if (!Vertical && TimeHidden) time.Visibility = Visibility.Collapsed;
 
-            var grid = new Grid();
-            bool center = _settings.TaskbarAlignment == TaskbarAlignment.Center;
-            foreach (var len in new[] { new GridLength(1, GridUnitType.Star), GridLength.Auto, center ? new GridLength(1, GridUnitType.Star) : GridLength.Auto })
-            {
-                if (Vertical) grid.RowDefinitions.Add(new RowDefinition { Height = len });
-                else grid.ColumnDefinitions.Add(new ColumnDefinition { Width = len });
-            }
-            Place(grid, apps, center ? 1 : 0, center ? Alignment.Center : Alignment.Start);
-            Place(grid, clock, 2, Alignment.End);
+            BarSurface surface;
+            BarSurface? topSurface = null;
+            AppBarReservation reservation;
+            AppBarReservation? topReservation = null;
+            SecondaryBar bar;
 
-            var surface = new BarSurface(BarSurface.Anchor.Fill, h, _settings, Vertical) { Foreground = t.Text };
-            surface.SetBody(grid);
-            var reservation = new AppBarReservation
+            if (DockMode)
             {
-                MonitorProvider = () => BoundsOf(name),
-                ScaleProvider = () => ScaleOf(name),
-            };
-            var bar = new SecondaryBar { Screen = name, Reservation = reservation, Surface = surface, Apps = apps, Time = time, Date = date };
-            _secondaries.Add(bar);
-            surface.Show();
-            reservation.PositionChanged += () => ArrangeSecondary(bar);
-            reservation.FullscreenChanged += _ => ArrangeSecondary(bar);
-            reservation.Reserve(Edge, h);
+                double statusH = Math.Clamp(_settings.StatusBarHeight, 24, 44);
+                var topGrid = new Grid();
+                topGrid.Children.Add(new Border { Height = 1, Background = t.Stroke, VerticalAlignment = VerticalAlignment.Bottom });
+                if (StartAtLeftEdge)
+                    Place(topGrid, SecondaryStartButton(t, StatusTileH), 0, Alignment.Start);
+                Place(topGrid, clock, 0, Alignment.End);
+                topSurface = new BarSurface(BarSurface.Anchor.Fill, statusH, _settings, false) { Foreground = t.Text };
+                topSurface.SetBody(topGrid);
+                topReservation = new AppBarReservation
+                {
+                    MonitorProvider = () => BoundsOf(name),
+                    ScaleProvider = () => ScaleOf(name),
+                    AutoHide = _settings.AutoHideTaskbar,
+                };
+
+                surface = new BarSurface(BarSurface.Anchor.Center, h, _settings, false) { Foreground = t.Text };
+                FrameworkElement dockBody = StartAtLeftEdge ? apps : Stack(SecondaryStartButton(t), Divider(), apps);
+                surface.SetBody(Island(dockBody));
+                reservation = new AppBarReservation
+                {
+                    MonitorProvider = () => BoundsOf(name),
+                    ScaleProvider = () => ScaleOf(name),
+                    AutoHide = _settings.AutoHideTaskbar || _settings.AutoHideDock || _settings.OverlayDock,
+                };
+                bar = new SecondaryBar { Screen = name, Reservation = reservation, TopReservation = topReservation, Surface = surface, TopSurface = topSurface, Apps = apps, Time = time, Date = date };
+                _secondaries.Add(bar);
+                topSurface.Show();
+                surface.Show();
+                surface.ContentSizeChanged += () => ArrangeSecondary(bar);
+                topReservation.PositionChanged += () => ArrangeSecondary(bar);
+                topReservation.FullscreenChanged += _ => ArrangeSecondary(bar);
+                reservation.PositionChanged += () => ArrangeSecondary(bar);
+                reservation.FullscreenChanged += _ => ArrangeSecondary(bar);
+                topReservation.Reserve(TaskbarEdge.Top, statusH);
+                reservation.Reserve(TaskbarEdge.Bottom, h + Margins.across * 2);
+            }
+            else
+            {
+                var grid = new Grid();
+                bool center = _settings.TaskbarAlignment == TaskbarAlignment.Center;
+                foreach (var len in new[] { new GridLength(1, GridUnitType.Star), GridLength.Auto, center ? new GridLength(1, GridUnitType.Star) : GridLength.Auto })
+                {
+                    if (Vertical) grid.RowDefinitions.Add(new RowDefinition { Height = len });
+                    else grid.ColumnDefinitions.Add(new ColumnDefinition { Width = len });
+                }
+                Place(grid, apps, center ? 1 : 0, center ? Alignment.Center : Alignment.Start);
+                Place(grid, clock, 2, Alignment.End);
+
+                surface = new BarSurface(BarSurface.Anchor.Fill, h, _settings, Vertical) { Foreground = t.Text };
+                surface.SetBody(grid);
+                reservation = new AppBarReservation
+                {
+                    MonitorProvider = () => BoundsOf(name),
+                    ScaleProvider = () => ScaleOf(name),
+                };
+                bar = new SecondaryBar { Screen = name, Reservation = reservation, Surface = surface, Apps = apps, Time = time, Date = date };
+                _secondaries.Add(bar);
+                surface.Show();
+                reservation.PositionChanged += () => ArrangeSecondary(bar);
+                reservation.FullscreenChanged += _ => ArrangeSecondary(bar);
+                reservation.Reserve(Edge, h);
+            }
             Log.Info($"secondary bar: {name} {BoundsOf(name).Left},{BoundsOf(name).Top} scale={ScaleOf(name)}");
         }
 
@@ -119,17 +184,36 @@ public sealed partial class TaskbarController
         {
             try { s.Magnify?.Dispose(); } catch { }
             try { s.Surface.Close(); } catch { }
+            try { s.TopSurface?.Close(); } catch { }
             try { s.Reservation.Dispose(); } catch { }
+            try { s.TopReservation?.Dispose(); } catch { }
         }
         _secondaries.Clear();
     }
 
     private void ArrangeSecondary(SecondaryBar bar)
     {
-        if (_disposed || !bar.Surface.IsLoaded) return;
+        if (_disposed) return;
+        bool fs = bar.Reservation.IsFullscreenAppActive || (bar.TopReservation?.IsFullscreenAppActive ?? false);
+        if (bar.TopSurface is { IsLoaded: true } topS && bar.TopReservation != null)
+        {
+            var tr = bar.TopReservation.Rect;
+            if (tr.Width > 0 && tr.Height > 0) topS.MoveTo(tr.Left, tr.Top, tr.Width, tr.Height, bottomMost: fs);
+        }
+        if (!bar.Surface.IsLoaded) return;
         var r = bar.Reservation.Rect;
         if (r.Width <= 0 || r.Height <= 0) return;
-        bar.Surface.MoveTo(r.Left, r.Top, r.Width, r.Height, bottomMost: bar.Reservation.IsFullscreenAppActive);
+        if (bar.Surface.Placement == BarSurface.Anchor.Center)
+        {
+            int insetPx = (int)Math.Round(bar.Surface.Inset * bar.Surface.Scale);
+            int acrossPx = (int)Math.Round(Margins.across * bar.Surface.Scale);
+            int vw = Math.Max(1, bar.Surface.PixelSize.w - insetPx * 2);
+            int vh = Math.Max(1, bar.Surface.PixelSize.h - insetPx * 2);
+            int x = r.Left + (r.Width - vw) / 2;
+            int y = r.Bottom - acrossPx - vh;
+            bar.Surface.MoveTo(x - insetPx, y - insetPx, bottomMost: fs);
+        }
+        else bar.Surface.MoveTo(r.Left, r.Top, r.Width, r.Height, bottomMost: fs);
     }
 
     /// <summary>メイン以外のモニターのバーのボタンを作り直す（RebuildApps のあとに呼ぶ）。</summary>
@@ -144,9 +228,21 @@ public sealed partial class TaskbarController
             var groups = BuildGroups(TaskWindows(), withPins: true);
             foreach (var g in groups.Where(x => x.Pinned == null && !_order.Contains(x.Key))) _order.Add(g.Key);
             // 起動していないピン留めはサブには出さない
-            var ordered = groups.Where(g => g.Pinned != null && g.Windows.Count > 0)
-                .Concat(groups.Where(g => g.Pinned == null).OrderBy(g => _order.IndexOf(g.Key)));
-            foreach (var g in ordered)
+            var pinnedRunning = groups.Where(g => g.Pinned != null && g.Windows.Count > 0).ToList();
+            var unpinnedRunning = groups.Where(g => g.Pinned == null).OrderBy(g => _order.IndexOf(g.Key)).ToList();
+            foreach (var g in pinnedRunning)
+            {
+                var tile = AppButton(g);
+                foreach (var w in g.Windows) _buttonFor.TryAdd(w.Handle, tile);
+                bar.Apps.Children.Add(tile);
+            }
+            if (DockMode && pinnedRunning.Count > 0 && unpinnedRunning.Count > 0)
+                bar.Apps.Children.Add(new Border
+                {
+                    Width = 1, Height = TileH * 0.55, Background = Theme.Current.Divider,
+                    Margin = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
+                });
+            foreach (var g in unpinnedRunning)
             {
                 var tile = AppButton(g);
                 foreach (var w in g.Windows) _buttonFor.TryAdd(w.Handle, tile);
@@ -164,6 +260,16 @@ public sealed partial class TaskbarController
             bar.Time.Text = ClockStacked ? now.Hour + "\n" + now.ToString("mm") : Vertical ? now.ToString("H:mm") : FormatTime(now);
             bar.Date.Text = Vertical ? now.ToString("M/d", L.Culture) : FormatDate(now);
         }
+    }
+
+    private Tile SecondaryStartButton(Theme t, double? tileHOverride = null)
+    {
+        double th = tileHOverride ?? TileSize.Height;
+        double tw = Math.Max(th, IconSz + 16);
+        double logoSz = tileHOverride is double oh ? Math.Round(Math.Clamp(oh * 0.58, 12, 20)) : Math.Round(IconSz * 0.75);
+        var start = new Tile { Width = tw, Height = th, Margin = Gap, Child = UiKit.StartLogo(logoSz, t.AccentBrush), ToolTip = L.T("スタート") };
+        start.Click += x => { TakeForeground(x); StartClicked?.Invoke(); };
+        return start;
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) => _dispatcher.BeginInvoke(() =>

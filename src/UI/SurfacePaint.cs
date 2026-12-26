@@ -68,10 +68,22 @@ public static class SurfacePaint
     public static Color? TaskbarTintColor(Settings s) => Theme.Current.IsHighContrast ? null : s.TaskbarTint switch
     {
         BarTintMode.Accent => Theme.Current.Accent,
-        BarTintMode.Custom => Theme.ParseColor(s.TaskbarCustomColor),
+        BarTintMode.Custom => SafeCustomTint(s),
         BarTintMode.Wallpaper => MicaLike.WallpaperTint(Theme.Current.SolidColor),
         _ => null,
     };
+
+    private static Color? SafeCustomTint(Settings s)
+    {
+        if (Theme.ParseColor(s.TaskbarCustomColor) is not { } c) return null;
+        if (s.Theme == ThemeMode.System || s.AutoThemeMode != AutoThemeMode.Off)
+        {
+            double lum = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+            bool isDark = Theme.Current.IsDark;
+            if (isDark ? lum > 0.55 : lum < 0.45) return null;
+        }
+        return c;
+    }
 
     private static Geometry RoundedRect(Rect r, double tl, double tr, double br, double bl)
     {

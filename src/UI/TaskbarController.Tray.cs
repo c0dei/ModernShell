@@ -38,15 +38,16 @@ public sealed partial class TaskbarController
 
         // 「^」ボタン: 開く向き（画面の内側）を指す山形
         // 下のバーと同じ「上向きの山形」を回して使う（左右専用のグリフに頼らない）
-        double chevronAngle = Edge switch { TaskbarEdge.Top => 180, TaskbarEdge.Left => 90, TaskbarEdge.Right => 270, _ => 0 };
+        double chevronAngle = (DockMode ? TaskbarEdge.Top : Edge) switch { TaskbarEdge.Top => 180, TaskbarEdge.Left => 90, TaskbarEdge.Right => 270, _ => 0 };
         var chevronGlyph = UiKit.Glyph("\uE70E", 12);
         chevronGlyph.RenderTransformOrigin = new Point(0.5, 0.5);
         _chevronRotate = new RotateTransform(chevronAngle);
         _chevronBase = chevronAngle;
         chevronGlyph.RenderTransform = _chevronRotate;
+        double th = StatusTileH;
         _overflowButton = new Tile
         {
-            Width = Vertical ? TileH - 4 : 28, Height = Vertical ? 28 : TileH - 4,
+            Width = Vertical ? th - 4 : 28, Height = Vertical ? 28 : th - 4,
             Child = chevronGlyph, ToolTip = L.T("隠れているインジケーターを表示"),
         };
         _overflowButton.Click += ShowOverflow;
@@ -65,9 +66,9 @@ public sealed partial class TaskbarController
             BorderThickness = new Thickness(1), CornerRadius = t.Corner(6), Child = p,
             Padding = Vertical ? new Thickness(0, 2, 0, 2) : new Thickness(2, 0, 2, 0),
         };
-        if (Vertical) card.Width = TileH; else card.Height = TileH;
+        if (Vertical) card.Width = StatusTileH; else card.Height = StatusTileH;
         BarWidget.PaintFrame(card, _settings.HasWidgetBackground("tray"));
-        var tile = new Tile { Child = card, Margin = Gap, Padding = new Thickness(0), Tag = "tray" };
+        var tile = new Tile { Child = card, Margin = Gap, Padding = new Thickness(0), Tag = "tray", HoverHighlight = false };
         // アイコンの上の右クリックはアプリへ送るので、ここに来るのは余白の右クリック
         tile.RightClick += x => Highlight(x, ShowIconMenuPopup(x, BarWidgetMenu("tray", hasBackground: true).ToList()));
         _trayWidgetTile = tile;
@@ -85,8 +86,9 @@ public sealed partial class TaskbarController
         _trayTailEl = barWidgets; // ここより右へ落とすと「バーの右端」
 
         MeasureClock();
-        _time = UiKit.Label("", 12, weight: FontWeights.SemiBold);
-        _date = UiKit.Label("", 11);
+        bool compactClock = DockMode && StatusTileH < 28;
+        _time = UiKit.Label("", compactClock ? 11 : 12, weight: FontWeights.SemiBold);
+        _date = UiKit.Label("", compactClock ? 10.5 : 11);
         _date.Opacity = 0.78;
         System.Windows.Documents.Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
         System.Windows.Documents.Typography.SetNumeralAlignment(_date, FontNumeralAlignment.Tabular);
@@ -99,18 +101,32 @@ public sealed partial class TaskbarController
             _time.TextTrimming = _date.TextTrimming = TextTrimming.None;
             _time.TextAlignment = _date.TextAlignment = TextAlignment.Center;
         }
-        var clockStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        clockStack.Children.Add(_time);
-        clockStack.Children.Add(_date);
+        var clockStack = new StackPanel
+        {
+            Orientation = DockMode ? Orientation.Horizontal : Orientation.Vertical,
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        if (DockMode)
+        {
+            _date.Margin = new Thickness(0, 0, compactClock ? 4 : 6, 0);
+            _date.VerticalAlignment = _time.VerticalAlignment = VerticalAlignment.Center;
+            clockStack.Children.Add(_date);
+            clockStack.Children.Add(_time);
+        }
+        else
+        {
+            clockStack.Children.Add(_time);
+            clockStack.Children.Add(_date);
+        }
         if (!Vertical && TimeHidden) _time.Visibility = Visibility.Collapsed;
         if (ClockStacked || (Vertical && !_dateFits) || (!Vertical && _settings.ClockDateFormat == ClockDateFormat.Hidden)) _date.Visibility = Visibility.Collapsed; // 低い・細いバーでは日付を省略（ツールチップで確認）
         var clock = new Tile
         {
-            Padding = Vertical ? new Thickness(0, 6, 0, 6) : new Thickness(10, 0, 10, 0), Margin = Vertical ? new Thickness(0, 2, 0, 2) : new Thickness(2, 0, 2, 0),
+            Padding = Vertical ? new Thickness(0, 6, 0, 6) : new Thickness(compactClock ? 6 : 10, 0, compactClock ? 6 : 10, 0), Margin = Vertical ? new Thickness(0, 2, 0, 2) : new Thickness(2, 0, 2, 0),
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
             Child = clockStack, ToolTip = L.T("通知とカレンダー (Win+N)"),
         };
-        if (Vertical) clock.Width = TileH; else clock.Height = TileH;
+        if (Vertical) clock.Width = StatusTileH; else clock.Height = StatusTileH;
         clock.Click += x => { TakeForeground(x); SystemActions.NotificationCenter(); };
         if (!_settings.BarWidgets.Contains("clock")) p.Children.Add(clock); // 時計のウィジェットがオンなら、そちらを使う
         if (_barHosts.TryGetValue("End", out var endWidgets)) p.Children.Add(endWidgets); // バーの右端（時計よりも右）
@@ -122,7 +138,7 @@ public sealed partial class TaskbarController
         // バーの端に置く細い「デスクトップの表示」ボタン（縦のバーでは横長）
         var desk = new Tile
         {
-            Width = Vertical ? TileH : 10, Height = Vertical ? 10 : TileH, CornerRadius = new CornerRadius(0),
+            Width = Vertical ? StatusTileH : 10, Height = Vertical ? 10 : StatusTileH, CornerRadius = new CornerRadius(0),
             Margin = Vertical ? new Thickness(0, 4, 0, 0) : new Thickness(4, 0, 0, 0), ToolTip = L.T("デスクトップの表示"),
         };
         desk.Click += _ => SystemActions.ShowDesktop();
@@ -562,7 +578,7 @@ public sealed partial class TaskbarController
                 ? new MenuItemSpec("", L.T("完了"), () => SetTrayEdit(anchor, false))
                 : new MenuItemSpec("", L.T("表示するアイコンを選ぶ"), () => SetTrayEdit(anchor, true)),
             MenuItemSpec.Separator,
-        }.Concat(BarWidgetMenu("tray", hasBackground: true)), FlyoutPlacement);
+        }.Concat(BarWidgetMenu("tray", hasBackground: true)), FlyoutPlacementFor(anchor));
     }
 
     private void SetTrayEdit(Tile anchor, bool on)
@@ -596,18 +612,18 @@ public sealed partial class TaskbarController
         stack.Children.Add(_overflowPanel);
         stack.Children.Add(_overflowHint);
 
-        _overflowPopup = FluentSurface.Create(stack, anchor, FlyoutPlacement);
+        var edge = EdgeFor(anchor);
+        _overflowPopup = FluentSurface.Create(stack, anchor, FlyoutPlacementFor(anchor));
         // アイコンのアプリがメニューやウィンドウを出してもすぐには閉じない。閉じるのは、ModernShell 以外の場所のクリック
         // （全体のマウス監視）、タスクバーの他の場所のクリック、Esc、「^」
         _overflowPopup.StaysOpen = true;
         // Windows と同じく「^」ボタンを基準に左右中央へ出す（画面端では自動で内側にずれる）
-        FluentSurface.PlaceAligned(_overflowPopup, anchor, Edge, _settings.TrayOverflowAlign);
+        FluentSurface.PlaceAligned(_overflowPopup, anchor, edge, _settings.TrayOverflowAlign);
         FluentSurface.UseTaskbarLook(_overflowPopup); // ほかのウィジェットのポップアップと同じ地・枠
-        var widgetTile = _trayWidgetTile;
-        if (widgetTile != null) widgetTile.IsActive = true; // 開いている間は、ほかのウィジェットと同じく枠を強調する
-        _overflowPopup.Closed += (_, _) => { if (widgetTile != null) widgetTile.IsActive = false; RotateChevron(false); if (_trayEditMode) { _trayEditMode = false; RebuildTray(); } };
+        anchor.IsActive = true; // 開いている間は、クリックしたボタン自身の枠を強調する
+        _overflowPopup.Closed += (_, _) => { anchor.IsActive = false; RotateChevron(false); if (_trayEditMode) { _trayEditMode = false; RebuildTray(); } };
         FillOverflow();
-        if (_settings.AnimateTrayOverflow) FluentSurface.SlideIn(_overflowPopup, Edge);
+        if (_settings.AnimateTrayOverflow) FluentSurface.SlideIn(_overflowPopup, edge);
         _overflowPopup.IsOpen = true;
         RotateChevron(true);
         Flyout.ToggleGuard(_overflowPopup, anchor);

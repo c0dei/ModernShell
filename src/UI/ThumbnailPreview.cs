@@ -110,6 +110,19 @@ public sealed partial class ThumbnailPreview
     private void Show(FrameworkElement anchor, IReadOnlyList<ApplicationWindow> windows, TaskbarEdge edge, Func<string> appName, int? start = null)
     {
         StallDetector.Phase = "preview: show";
+        double slideDelta = 0;
+        bool vertical = edge is TaskbarEdge.Left or TaskbarEdge.Right;
+        if (IsOpen && _anchor != null && !ReferenceEquals(_anchor, anchor) && _anchor.IsLoaded && anchor.IsLoaded)
+        {
+            try
+            {
+                var p0 = _anchor.PointToScreen(new Point(_anchor.ActualWidth / 2, _anchor.ActualHeight / 2));
+                var p1 = anchor.PointToScreen(new Point(anchor.ActualWidth / 2, anchor.ActualHeight / 2));
+                double raw = vertical ? p0.Y - p1.Y : p0.X - p1.X;
+                if (Math.Abs(raw) >= 2) slideDelta = Math.Clamp(raw, -80, 80);
+            }
+            catch { }
+        }
         Close();
         if (windows.Count == 0 || !anchor.IsLoaded) return;
         _anchor = anchor;
@@ -126,7 +139,11 @@ public sealed partial class ThumbnailPreview
         _popup.StaysOpen = true; // ホバーで開閉するので、マウスを捕まえない
         FluentSurface.PlaceAligned(_popup, anchor, edge, _settings.PreviewAlign);
         _gate.Attach(content);
-        if (_settings.AnimatePreviews) FluentSurface.SlideIn(_popup, edge);
+        if (_settings.AnimatePreviews)
+        {
+            if (slideDelta != 0) FluentSurface.SlideAlong(_popup, vertical, slideDelta);
+            else FluentSurface.SlideIn(_popup, edge);
+        }
         _popup.Opened += (_, _) => RegisterThumbnails(content, session);
         _popup.Closed += (_, _) => Unregister(session);
         _popup.IsOpen = true;
@@ -158,7 +175,7 @@ public sealed partial class ThumbnailPreview
         var t = Theme.Current;
         var (maxW, maxH) = MaxSize;
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(3) };
         bool mediaAdded = false; // 同じアプリのウィンドウが複数あっても、メディア操作は 1 か所だけ
         foreach (var w in windows.Take(8))
         {
@@ -169,7 +186,7 @@ public sealed partial class ThumbnailPreview
             var icon = UiKit.Icon(w.Icon, 16);
             icon.Margin = new Thickness(0, 0, 8, 0);
             var close = new Tile { Width = 24, Height = 24, CornerRadius = t.Corner(4), Child = UiKit.Glyph("", 10), ToolTip = L.T("ウィンドウを閉じる") };
-            var head = new DockPanel { Margin = new Thickness(4, 2, 0, 6), LastChildFill = true };
+            var head = new DockPanel { Margin = new Thickness(2, 0, 0, 4), LastChildFill = true };
             DockPanel.SetDock(close, Dock.Right);
             DockPanel.SetDock(icon, Dock.Left);
             head.Children.Add(close);
@@ -186,7 +203,7 @@ public sealed partial class ThumbnailPreview
             body.Children.Add(head);
             body.Children.Add(slot);
             if (!mediaAdded && MediaStrip(w, maxW, t) is { } media) { body.Children.Add(media); mediaAdded = true; }
-            var card = new Tile { Padding = new Thickness(6), Margin = new Thickness(2), Child = body, Tag = slot };
+            var card = new Tile { Padding = new Thickness(4), Margin = new Thickness(1), Child = body, Tag = slot };
             var win = w;
             card.Click += _ => { Cancel(); win.BringToFront(); };
             close.Click += _ =>

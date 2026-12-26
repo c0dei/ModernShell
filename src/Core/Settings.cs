@@ -40,7 +40,7 @@ public enum ClickOpens { Windows, App }
 /// <summary>タスクバーの背景に重ねる色（Theme: ライト/ダークの色 / Accent: アクセント色 / Custom: 好きな色）。</summary>
 public enum BarTintMode { Theme, Accent, Custom, Wallpaper }
 /// <summary>バーの「再生中の曲」の見た目。Standard = サムネイル・曲名・波形・下線の再生位置（幅 250px 固定）/ Compact = サムネイルと再生ボタンだけ。縦のバーは常に Compact。Ring は廃止（古い設定ファイルを読めるよう、値だけ残す。Compact として扱う）。</summary>
-public enum NowPlayingStyle { Standard, Compact, Ring }
+public enum NowPlayingStyle { Standard, Slim, Ring, Compact }
 /// <summary>CPU・メモリのウィジェットの見た目（横のバーのみ。縦のバーは常に Ring）。</summary>
 public enum SystemStyle { Ring, HBar, VBar, Underline, Sparkline, Segments, Tile, Text }
 /// <summary>タスク ビューのウィジェットの見た目。Icon = アイコンのみ / Dots = ドット（現在位置が長いピル）/ Chips = 番号チップ。</summary>
@@ -74,8 +74,8 @@ public enum MenuAlign { Left, Center, Right }
 public enum StartMenuPosition { Auto, Left, Center }
 /// <summary>タスクバーのピン留めの出どころ。Windows: Windows のタスクバーと同じ内容・並び順（読み取り） / ModernShell: 独自に管理</summary>
 public enum TaskbarPinSource { Windows, ModernShell }
-/// <summary>Band: 画面端に密着した帯 / Floating: 画面端から浮いた島（アイランド、Mac のドック風）</summary>
-public enum TaskbarStyle { Band, Floating }
+/// <summary>Band: 画面端に密着した帯 / Floating: 画面端から浮いた島（アイランド） / Dock: 上部ステータスバー＋下部アプリドック</summary>
+public enum TaskbarStyle { Band, Floating, Dock }
 
 public sealed class Settings
 {
@@ -123,6 +123,14 @@ public sealed class Settings
     /// <summary>画面端に密着した帯の位置の微調整（px。0 = ぴったり、マイナス = 画面の端の外へ動かす）。端との隙間が見えるときだけ使う。</summary>
     public int TaskbarEdgeOffset { get; set; } = 0;
     public int BandMarginY { get; set; } = 0;
+    /// <summary>Dock スタイルのとき、上部ステータスバーにアクティブなアプリ名を表示する。</summary>
+    public bool ShowActiveAppTitle { get; set; } = true;
+    /// <summary>Dock スタイルのとき、上部ステータスバーの高さ (DIP)。</summary>
+    public int StatusBarHeight { get; set; } = 30;
+    /// <summary>Dock スタイルのとき、下部ドックだけを自動で隠す（上部ステータスバーは常に表示）。</summary>
+    public bool AutoHideDock { get; set; } = false;
+    /// <summary>Dock スタイルのとき、下部ドックの作業領域を確保せずウィンドウに重ねて表示する。</summary>
+    public bool OverlayDock { get; set; } = false;
     /// <summary>アイランド型のときホバーでアイコンを拡大する。</summary>
     public bool MagnifyOnHover { get; set; } = true;
     /// <summary>アイコンの拡大率（%）。バーの太さ・ボタンの大きさに収まる範囲で効く。</summary>
@@ -191,6 +199,7 @@ public sealed class Settings
     public ClickOpens CalendarWidgetOpens { get; set; } = ClickOpens.App;
     /// <summary>通知のウィジェットをクリックしたときに開くもの（既定: アプリの通知ポップアップ）。</summary>
     public ClickOpens NotificationWidgetOpens { get; set; } = ClickOpens.App;
+    public ClickOpens QuickSettingsWidgetOpens { get; set; } = ClickOpens.App;
     public bool GroupTaskbarButtons { get; set; } = true;
     public bool ShowTaskbarLabels { get; set; } = false;
     /// <summary>アプリが付ける進捗バーとオーバーレイ アイコン（通知の数など）をボタンに表示する。</summary>
@@ -758,6 +767,10 @@ public sealed class LayoutProfile
     public TaskbarStyle TaskbarStyle { get; set; } = TaskbarStyle.Band;
     public bool TaskbarPill { get; set; } = false;
     public bool AutoHideTaskbar { get; set; } = false;
+    public bool ShowActiveAppTitle { get; set; } = true;
+    public int StatusBarHeight { get; set; } = 30;
+    public bool AutoHideDock { get; set; } = false;
+    public bool OverlayDock { get; set; } = false;
     public List<string> BarWidgets { get; set; } = new();
     public Dictionary<string, string> BarWidgetZones { get; set; } = new();
     public ThemeMode Theme { get; set; } = ThemeMode.System;
@@ -778,6 +791,10 @@ public sealed class LayoutProfile
         TaskbarStyle = s.TaskbarStyle,
         TaskbarPill = s.TaskbarPill,
         AutoHideTaskbar = s.AutoHideTaskbar,
+        ShowActiveAppTitle = s.ShowActiveAppTitle,
+        StatusBarHeight = s.StatusBarHeight,
+        AutoHideDock = s.AutoHideDock,
+        OverlayDock = s.OverlayDock,
         BarWidgets = new List<string>(s.BarWidgets),
         BarWidgetZones = new Dictionary<string, string>(s.BarWidgetZones),
         Theme = s.Theme,
@@ -799,6 +816,10 @@ public sealed class LayoutProfile
         s.TaskbarStyle = TaskbarStyle;
         s.TaskbarPill = TaskbarPill;
         s.AutoHideTaskbar = AutoHideTaskbar;
+        s.ShowActiveAppTitle = ShowActiveAppTitle;
+        s.StatusBarHeight = StatusBarHeight;
+        s.AutoHideDock = AutoHideDock;
+        s.OverlayDock = OverlayDock;
         s.BarWidgets = new List<string>(BarWidgets);
         s.BarWidgetZones = new Dictionary<string, string>(BarWidgetZones);
         s.Theme = Theme;

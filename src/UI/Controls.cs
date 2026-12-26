@@ -72,6 +72,9 @@ public class Tile : Border
     }
 
     /// <summary>このボタンが開いたポップアップ（メニュー・詳細）が表示されている間、枠を強調する。</summary>
+    /// <summary>ホバー時に背景や輪郭を強調するか。子要素に別の Tile を持つコンテナでは false にする。</summary>
+    public bool HoverHighlight { get; set; } = true;
+
     public bool IsActive
     {
         get => _active;
@@ -124,15 +127,15 @@ public class Tile : Border
     public void Refresh()
     {
         var t = Theme.Current;
-        bool hot = IsMouseOver || _selected || _active || IsKeyboardFocused;
+        bool hot = (HoverHighlight && (IsMouseOver || IsKeyboardFocused)) || _selected || _active;
         var targetBg = IsAccent ? (_restBackground ?? t.AccentBrush) : _pressed ? t.Pressed : hot ? t.Hover : _restBackground ?? Brushes.Transparent;
         if (IsAccent) Opacity = _pressed ? 0.78 : hot ? 0.88 : 1.0;
 
         if (_active)
             BorderBrush = new SolidColorBrush(Color.FromArgb(0xC0, t.Accent.R, t.Accent.G, t.Accent.B));
-        else if (IsKeyboardFocused)
+        else if (HoverHighlight && IsKeyboardFocused)
             BorderBrush = t.Stroke;
-        else if (IsMouseOver && _restBorderBrush == null && !t.IsHighContrast)
+        else if (HoverHighlight && IsMouseOver && _restBorderBrush == null && !t.IsHighContrast)
             // Fluent Light: ホバー中のタイルに控えめな光の輪郭を添える
             BorderBrush = new SolidColorBrush(t.IsDark ? Color.FromArgb(0x22, 255, 255, 255) : Color.FromArgb(0x18, 0, 0, 0));
         else

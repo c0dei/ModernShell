@@ -307,6 +307,29 @@ public static class FluentSurface
     }
 
     /// <summary>タスクバーのある端から、画面の内側へ向かってスライドして現れる。</summary>
+    /// <summary>プレビューがすでに開いた状態から隣のボタンへ移ったとき、元の位置側から横（縦バーなら縦）にスライドさせる。</summary>
+    public static void SlideAlong(Popup popup, bool vertical, double fromDelta)
+    {
+        if (!Anim.SystemEnabled || Anim.LightMode || Math.Abs(fromDelta) < 2) return;
+        if (popup.Child is UIElement preChild) preChild.Opacity = 0.5;
+        popup.Opened += (_, _) =>
+        {
+            var child = popup.Child as UIElement;
+            var prop = vertical ? Popup.VerticalOffsetProperty : Popup.HorizontalOffsetProperty;
+            double baseOffset = vertical ? popup.VerticalOffset : popup.HorizontalOffset;
+            popup.SetValue(prop, baseOffset + fromDelta);
+            popup.Dispatcher.BeginInvoke(() =>
+            {
+                popup.SetValue(prop, baseOffset);
+                if (!popup.IsOpen) { if (child != null) child.Opacity = 1; return; }
+                popup.BeginAnimation(prop, new DoubleAnimation(baseOffset + fromDelta, baseOffset, Anim.Ms(180))
+                    { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop });
+                if (child != null)
+                    child.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.5, 1, Anim.Ms(110)));
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
+        };
+    }
+
     public static void SlideIn(Popup popup, TaskbarEdge edge, double distance = 24)
     {
         {

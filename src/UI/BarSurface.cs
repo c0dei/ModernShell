@@ -108,7 +108,8 @@ public sealed class BarSurface : Window
     public void SetBody(FrameworkElement content)
     {
         bool pill = _settings.TaskbarPill;
-        bool flush = !pill && Placement == Anchor.Fill && _settings.BandMarginX <= 0 && _settings.BandMarginY <= 0; // 画面端に密着した帯は角を丸めない
+        bool dockTopBar = _settings.TaskbarStyle == TaskbarStyle.Dock && Placement == Anchor.Fill;
+        bool flush = dockTopBar || (!pill && Placement == Anchor.Fill && _settings.BandMarginX <= 0 && _settings.BandMarginY <= 0); // 画面端に密着した帯は角を丸めない
         var corner = flush ? new CornerRadius(0) : pill ? new CornerRadius(Math.Max(1, _thickness / 2)) : new CornerRadius(Math.Max(0, _settings.CornerRadius));
         var tint = SurfacePaint.TaskbarTintColor(_settings);
         // 画面の端に密着した帯は枠線を描かない（枠線は半透明で、その下には背景が敷かれないため、画面の端に細い線として後ろのウィンドウが透けて見える）。

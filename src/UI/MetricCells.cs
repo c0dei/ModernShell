@@ -259,8 +259,8 @@ internal sealed class SparkCell : MetricCell
         _capacity = capacity;
         _val = Txt("0", 13, T.Text, FontWeights.SemiBold);
         _unit = Txt("", 10, T.TextSecondary);
-        _unit.VerticalAlignment = VerticalAlignment.Bottom;
-        _unit.Margin = new Thickness(2, 0, 0, 1);
+        _unit.VerticalAlignment = VerticalAlignment.Center;
+        _unit.Margin = new Thickness(2, 1, 0, 0);
         var valRow = new StackPanel { Orientation = Orientation.Horizontal };
         valRow.Children.Add(_val);
         valRow.Children.Add(_unit);
@@ -429,8 +429,8 @@ internal sealed class TextCell : MetricCell
         _val = Txt("0", 13, T.Text, FontWeights.SemiBold);
         if (stacked) { _val.MinWidth = 34; _val.TextAlignment = TextAlignment.Right; }
         _unit = Txt("", 10, T.TextSecondary);
-        _unit.VerticalAlignment = VerticalAlignment.Bottom;
-        _unit.Margin = new Thickness(2, 0, 0, 1);
+        _unit.VerticalAlignment = VerticalAlignment.Center;
+        _unit.Margin = new Thickness(2, 1, 0, 0);
         var valRow = new StackPanel { Orientation = Orientation.Horizontal };
         valRow.Children.Add(_val);
         if (withUnit) valRow.Children.Add(_unit);

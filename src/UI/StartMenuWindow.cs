@@ -581,14 +581,83 @@ public sealed class StartMenuWindow : Window
         return g;
     }
 
-    private static ScrollViewer Scroll(UIElement content) => new()
+    private static ScrollViewer Scroll(UIElement content)
     {
-        Content = content,
-        VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, // 旧来のスクロールバーは見た目が浮くため非表示（ホイールは有効）
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        Focusable = false,
-        PanningMode = PanningMode.VerticalOnly,
-    };
+        var sv = new ScrollViewer
+        {
+            Content = content,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, // 旧来のスクロールバーは見た目が浮くため非表示（ホイールは有効）
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false,
+            PanningMode = PanningMode.VerticalOnly,
+        };
+        EnableSmoothScroll(sv);
+        return sv;
+    }
+
+    private static void EnableSmoothScroll(ScrollViewer sv)
+    {
+        double target = 0, current = 0;
+        bool active = false;
+        long lastTick = 0;
+
+        void Stop()
+        {
+            if (!active) return;
+            active = false;
+            CompositionTarget.Rendering -= OnRender;
+        }
+
+        void OnRender(object? s, EventArgs e)
+        {
+            if (!sv.IsVisible) { Stop(); return; }
+            long now = Environment.TickCount64;
+            double dt = lastTick == 0 ? 1.0 / 60.0 : Math.Clamp((now - lastTick) / 1000.0, 0.001, 0.05);
+            lastTick = now;
+
+            target = Math.Clamp(target, 0, sv.ScrollableHeight);
+            double diff = target - current;
+            if (Math.Abs(diff) < 0.5)
+            {
+                sv.ScrollToVerticalOffset(target);
+                current = target;
+                Stop();
+                return;
+            }
+            double speed = 16.0 / Math.Max(0.25, Anim.Factor);
+            current += diff * (1.0 - Math.Exp(-speed * dt));
+            sv.ScrollToVerticalOffset(current);
+        }
+
+        sv.PreviewMouseWheel += (_, e) =>
+        {
+            if (sv.ScrollableHeight <= 0) return;
+            e.Handled = true;
+            if (Anim.Factor <= 0)
+            {
+                target = Math.Clamp(sv.VerticalOffset - e.Delta * 0.85, 0, sv.ScrollableHeight);
+                sv.ScrollToVerticalOffset(target);
+                current = target;
+                Stop();
+                return;
+            }
+            if (!active) current = sv.VerticalOffset;
+            target = Math.Clamp((active ? target : sv.VerticalOffset) - e.Delta * 0.85, 0, sv.ScrollableHeight);
+            if (!active)
+            {
+                active = true;
+                lastTick = Environment.TickCount64;
+                CompositionTarget.Rendering += OnRender;
+            }
+        };
+
+        sv.ScrollChanged += (_, e) =>
+        {
+            if (!active && e.VerticalChange != 0)
+                target = current = sv.VerticalOffset;
+        };
+        sv.Unloaded += (_, _) => Stop();
+    }
 
     // --- ピン留め ---
     private const string FolderPrefix = "folder:";

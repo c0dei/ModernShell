@@ -259,7 +259,7 @@ public sealed class WidgetPanel : ScrollViewer
         stack.Children.Add(body);
         return new Border
         {
-            Background = t.Surface, BorderBrush = t.ControlBorder, BorderThickness = new Thickness(1),
+            Background = t.Surface, BorderBrush = t.Stroke, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(t.Radius), Padding = new Thickness(14, 12, 14, 14),
             Margin = new Thickness(0, 0, 0, 8), Child = stack,
         };

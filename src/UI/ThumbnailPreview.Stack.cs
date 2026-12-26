@@ -23,7 +23,7 @@ public sealed partial class ThumbnailPreview
     private sealed class StackView
     {
         private const double BackScale = 0.85, HiddenScale = 0.8;
-        private const double CardPadding = 6;
+        private const double CardPadding = 4;
         private const int MaxDots = 20;
 
         /// <summary>
@@ -83,7 +83,7 @@ public sealed partial class ThumbnailPreview
                 var icon = UiKit.Icon(win.Icon, 16);
                 icon.Margin = new Thickness(0, 0, 8, 0);
                 var closeButton = new Tile { Width = 24, Height = 24, CornerRadius = t.Corner(4), Child = UiKit.Glyph("", 10), ToolTip = L.T("ウィンドウを閉じる") };
-                var head = new DockPanel { Margin = new Thickness(4, 2, 0, 6), LastChildFill = true };
+                var head = new DockPanel { Margin = new Thickness(2, 0, 0, 4), LastChildFill = true };
                 DockPanel.SetDock(closeButton, Dock.Right);
                 DockPanel.SetDock(icon, Dock.Left);
                 head.Children.Add(closeButton);
@@ -126,7 +126,7 @@ public sealed partial class ThumbnailPreview
                 a.Click += _ => Step(step);
                 return a;
             }
-            var top = new DockPanel { Margin = new Thickness(6, 0, 0, 6), LastChildFill = true };
+            var top = new DockPanel { Margin = new Thickness(4, 0, 0, 4), LastChildFill = true };
             var next = Arrow("", L.T("次のウィンドウ"), 1);
             var prev = Arrow("", L.T("前のウィンドウ"), -1);
             foreach (var right in new FrameworkElement[] { next, prev, _counter })
@@ -159,7 +159,7 @@ public sealed partial class ThumbnailPreview
             if (media != null) column.Children.Add(media);
 
             // 背景を透明にしておくと、すき間の上でもホイールが効く
-            var root = new Border { Background = Brushes.Transparent, Padding = new Thickness(8), Child = column };
+            var root = new Border { Background = Brushes.Transparent, Padding = new Thickness(4), Child = column };
             root.MouseWheel += OnWheel;
             Content = root;
 

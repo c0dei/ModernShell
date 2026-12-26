@@ -84,7 +84,7 @@ public abstract class BarWidget
         var card = new Border
         {
             Background = Brushes.Transparent, CornerRadius = T.Corner(6), Child = inner,
-            Padding = IsPart ? new Thickness(0) : PadOverride ?? (vertical ? new Thickness(0, 4, 0, 4) : new Thickness(8, 0, 8, 0)),
+            Padding = IsPart ? new Thickness(0) : PadOverride ?? (vertical ? new Thickness(0, 4, 0, 4) : new Thickness(tileH < 30 ? 6 : 8, 0, tileH < 30 ? 6 : 8, 0)),
         };
         if (vertical) card.Width = tileH; else card.Height = tileH;
         Card = card;

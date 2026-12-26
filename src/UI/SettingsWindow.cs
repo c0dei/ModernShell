@@ -486,6 +486,7 @@ public sealed class SettingsWindow : Window
         bool on = _s.UseCustomTaskbar;
         bool vertical = _s.TaskbarEdge is TaskbarEdge.Left or TaskbarEdge.Right;
         bool floating = _s.TaskbarStyle == TaskbarStyle.Floating;
+        bool dock = _s.TaskbarStyle == TaskbarStyle.Dock;
 
         if (!_flat) p.Children.Add(Preview());
         p.Children.Add(ToggleRow(L.T("ModernShell のタスクバーを使う"),
@@ -497,34 +498,47 @@ public sealed class SettingsWindow : Window
         {
             (L.T("帯"), L.T("画面の端に密着した、従来型のタスクバー"), TaskbarStyle.Band == _s.TaskbarStyle, (Action)(() => _s.TaskbarStyle = TaskbarStyle.Band), Art.Band),
             (L.T("アイランド"), L.T("端から浮いた島。アプリ数に合わせて伸び縮み"), floating, () => _s.TaskbarStyle = TaskbarStyle.Floating, Art.Island),
+            (L.T("ドック＋ステータスバー"), L.T("上部にステータスバー、下部に浮いたアプリドックを表示"), dock, () => _s.TaskbarStyle = TaskbarStyle.Dock, Art.Dock),
         }, on));
 
-        p.Children.Add(Section(L.T("スタート・検索・タスク ビューの位置")));
+        p.Children.Add(Section(L.T("スタートボタンの位置")));
         p.Children.Add(ChoiceCards(L.T("スタートボタンの位置"), new[]
         {
-            (L.T("アプリと一緒"), L.T("アプリのボタンと 1 つのかたまりにする（下の「アプリの配置」で中央か左）"), _s.StartButtonPosition == StartButtonPosition.WithApps,
+            (dock ? L.T("下部ドック（アプリと一緒）") : L.T("アプリと一緒"),
+                dock ? L.T("下部ドックの左端にスタートボタンを置きます") : L.T("アプリのボタンと 1 つのかたまりにする（下の「アプリの配置」で中央か左）"),
+                _s.StartButtonPosition == StartButtonPosition.WithApps,
                 (Action)(() => _s.StartButtonPosition = StartButtonPosition.WithApps), Art.WithApps),
-            (L.T("左端"), L.T("常に画面の左端に置き、アプリは別に並べる"), _s.StartButtonPosition == StartButtonPosition.LeftEdge,
+            (dock ? L.T("上部ステータスバーの左端") : L.T("左端"),
+                dock ? L.T("上部ステータスバーの左端にスタートボタンを置きます") : L.T("常に画面の左端に置き、アプリは別に並べる"),
+                _s.StartButtonPosition == StartButtonPosition.LeftEdge,
                 () => _s.StartButtonPosition = StartButtonPosition.LeftEdge, Art.LeftEdge),
         }, on));
 
-        Group(p, "", L.T("詳細設定"), L.T("配置・位置・大きさ・余白"), true, false,
+        Group(p, "", L.T("詳細設定"), L.T("大きさ・配置・位置・余白"), true, false,
+            DropDownRow(dock ? L.T("ドックの大きさ") : L.T("タスクバーの大きさ"), L.T("バーの高さ（縦向きなら幅）とアプリ アイコンの大きさが、3 段階で一緒に変わります。小: 40 px・アイコン 20 px / 中: 44 px・24 px / 大: 48 px・28 px"),
+                new[] { ("Small", L.T("小")), ("Medium", L.T("中（標準）")), ("Large", L.T("大")) }, _s.TaskbarSize.ToString(), v => _s.TaskbarSize = Enum.Parse<TaskbarSize>(v), on),
             DropDownRow(L.T("アプリの配置"), L.T("アプリのボタン（「アプリと一緒」のときはスタートボタンも）の位置。「すべて中央」は、スタート・アプリ・ウィジェット・トレイを 1 つのかたまりにして中央に置きます"),
-                new[] { ("Center", L.T("中央")), ("AllCenter", L.T("すべて中央")), ("Left", L.T("左")) }, _s.TaskbarAlignment.ToString(), v => _s.TaskbarAlignment = Enum.Parse<TaskbarAlignment>(v), on),
+                new[] { ("Center", L.T("中央")), ("AllCenter", L.T("すべて中央")), ("Left", L.T("左")) }, _s.TaskbarAlignment.ToString(), v => _s.TaskbarAlignment = Enum.Parse<TaskbarAlignment>(v), on && !dock),
             DropDownRow(L.T("画面上の位置"), L.T("左・右に置くと、縦向きのタスクバーになります（ボタンが縦に並びます）"),
                 new[] { ("Bottom", L.T("下")), ("Top", L.T("上")), ("Left", L.T("左")), ("Right", L.T("右")) }, _s.TaskbarEdge.ToString(),
-                v => _s.TaskbarEdge = Enum.Parse<TaskbarEdge>(v), on),
-            DropDownRow(L.T("タスクバーの大きさ"), L.T("バーの高さ（縦向きなら幅）とアプリ アイコンの大きさが、3 段階で一緒に変わります。小: 40 px・アイコン 20 px / 中: 44 px・24 px / 大: 48 px・28 px"),
-                new[] { ("Small", L.T("小")), ("Medium", L.T("中（標準）")), ("Large", L.T("大")) }, _s.TaskbarSize.ToString(), v => _s.TaskbarSize = Enum.Parse<TaskbarSize>(v), on),
+                v => _s.TaskbarEdge = Enum.Parse<TaskbarEdge>(v), on && !dock),
             // 余白は左右と上下を別々に（画面を基準にした向き）。帯なら 0 で画面端に密着、アイランドなら島と画面の端のあいだの距離
             NumberRow(floating ? L.T("アイランドの余白（左右）") : L.T("帯の余白（左右）"),
                 floating ? L.T("島と画面の左右の端とのあいだの距離") : L.T("帯と画面の左右の端とのあいだの距離。0 より大きいと帯は端から離れて角丸になります"),
-                0, 64, floating ? _s.IslandMarginX : _s.BandMarginX, "px", v => { if (floating) _s.IslandMarginX = (int)v; else _s.BandMarginX = (int)v; }, on, def: floating ? 8 : 0),
-            NumberRow(floating ? L.T("アイランドの余白（上下）") : L.T("帯の余白（上下）"),
-                floating ? L.T("島と画面の上下の端とのあいだの距離") : L.T("帯と画面の上下の端とのあいだの距離。Windows は画面端に接したウィンドウの角を丸めないので、角丸にしたいときは余白を付けてください"),
-                0, 64, floating ? _s.IslandMarginY : _s.BandMarginY, "px", v => { if (floating) _s.IslandMarginY = (int)v; else _s.BandMarginY = (int)v; }, on, def: floating ? 8 : 0),
+                0, 64, floating ? _s.IslandMarginX : _s.BandMarginX, "px", v => { if (floating) _s.IslandMarginX = (int)v; else _s.BandMarginX = (int)v; }, on && !dock, def: floating ? 8 : 0),
+            NumberRow(dock ? L.T("ドックと画面下端の余白") : floating ? L.T("アイランドの余白（上下）") : L.T("帯の余白（上下）"),
+                (dock || floating) ? L.T("島と画面の上下の端とのあいだの距離") : L.T("帯と画面の上下の端とのあいだの距離。Windows は画面端に接したウィンドウの角を丸めないので、角丸にしたいときは余白を付けてください"),
+                0, 64, (dock || floating) ? _s.IslandMarginY : _s.BandMarginY, "px", v => { if (dock || floating) _s.IslandMarginY = (int)v; else _s.BandMarginY = (int)v; }, on, def: (dock || floating) ? 8 : 0),
             NumberRow(L.T("画面端の位置調整"), L.T("標準は 0 px（ぴったり）です。画面の端とバーのあいだに細い隙間が見えるときだけ、マイナスにして、バーを画面の端の外へ動かします（帯型で余白が 0 のときに効きます）"),
-                -32, 0, _s.TaskbarEdgeOffset, "px", v => _s.TaskbarEdgeOffset = (int)v, on && !floating, def: 0));
+                -32, 0, _s.TaskbarEdgeOffset, "px", v => _s.TaskbarEdgeOffset = (int)v, on && !floating && !dock, def: 0));
+
+        Group(p, "\uE8A9", L.T("ドック＋ステータスバーの設定"), L.T("上部バーと下部ドックの振る舞い"), true, dock,
+            NumberRow(L.T("上部ステータスバーの高さ"), L.T("画面上端のステータスバーの太さ"),
+                24, 44, _s.StatusBarHeight, "px", v => _s.StatusBarHeight = (int)v, on && dock, def: 30),
+            ToggleRow(L.T("上部バーにアクティブなアプリ名を表示"), L.T("現在操作中のアプリの名前をステータスバーの左側に表示します"),
+                _s.ShowActiveAppTitle, v => _s.ShowActiveAppTitle = v, on && dock),
+            ToggleRow(L.T("下部ドックをウィンドウに重ねて表示"), L.T("ドック分の作業領域を確保せず、最大化したウィンドウの手前に浮かべて表示します"),
+                _s.OverlayDock, v => _s.OverlayDock = v, on && dock && !_s.AutoHideDock && !_s.AutoHideTaskbar));
 
         p.Children.Add(Section(L.T("見た目")));
         Group(p, "\uE75B", L.T("タスクバー"), L.T("タスクバーと、そこから開くプレビュー・一覧・メニューの背景"),
@@ -559,9 +573,11 @@ public sealed class SettingsWindow : Window
         p.Children.Add(ToggleRow(L.T("ボタンにウィンドウ名を表示"), "", _s.ShowTaskbarLabels, v => _s.ShowTaskbarLabels = v, on, itemsGlyph));
 
         p.Children.Add(Section(L.T("自動で隠す")));
+        bool dockMode = _s.TaskbarStyle == TaskbarStyle.Dock;
         Chain(p,
             ToggleRow(L.T("タスクバーを自動的に隠す"), L.T("使わないときは画面の外に隠し、画面の端（タスクバーのある側）にカーソルを当てると出します。作業領域は確保しません"), _s.AutoHideTaskbar, v => _s.AutoHideTaskbar = v, on, "\uE7B3"),
-            ToggleRow(L.T("隠している間、画面の端に細い線を残す"), L.T("線の区切りは開いているアプリです。前面のアプリはアクセント色。カーソルを端に当てるとバーが出ます。全画面のアプリの間は出しません"), _s.AutoHideHairline, v => _s.AutoHideHairline = v, on && _s.AutoHideTaskbar));
+            ToggleRow(L.T("下部ドックだけを自動で隠す"), L.T("上部ステータスバーは常に表示したまま、下部ドックだけを使わないときに隠します"), _s.AutoHideDock, v => _s.AutoHideDock = v, on && dockMode && !_s.AutoHideTaskbar),
+            ToggleRow(L.T("隠している間、画面の端に細い線を残す"), L.T("線の区切りは開いているアプリです。前面のアプリはアクセント色。カーソルを端に当てるとバーが出ます。全画面のアプリの間は出しません"), _s.AutoHideHairline, v => _s.AutoHideHairline = v, on && (_s.AutoHideTaskbar || (dockMode && _s.AutoHideDock))));
 
         p.Children.Add(Section(L.T("アイコンの拡大")));
         Chain(p,
@@ -716,6 +732,43 @@ public sealed class SettingsWindow : Window
         var wrap = new WrapPanel { Margin = new Thickness(-4, 4, -4, 0), IsEnabled = on, Opacity = on ? 1 : 0.45 };
         foreach (var w in BarWidgetCatalog.All.Where(w => w.Id != "everything" || Everything.IsInstalled || _s.BarWidgets.Contains("everything"))) wrap.Children.Add(WidgetPreviewCard(w));
         p.Children.Add(wrap);
+
+        var shownIds = _s.BarWidgets.Where(id => !BarWidgetCatalog.IsPart(id) && BarWidgetCatalog.Find(id) != null).ToList();
+        if (shownIds.Count > 0)
+        {
+            bool dock = _s.TaskbarStyle == TaskbarStyle.Dock;
+            (string key, string label)[] zoneChoices = dock
+                ? new[]
+                {
+                    ("Edge", L.T("上部バー（左）")),
+                    ("Apps", L.T("上部バー（中央）")),
+                    ("Tray", L.T("上部バー（右）")),
+                    ("End", L.T("上部バー（右端）")),
+                    ("DockLeft", L.T("下部ドック（左）")),
+                    ("DockRight", L.T("下部ドック（右）")),
+                }
+                : new[]
+                {
+                    ("Edge", L.T("左端")),
+                    ("Left", L.T("スタートの隣")),
+                    ("Apps", L.T("アプリの隣")),
+                    ("Tray", L.T("右（トレイ側）")),
+                    ("End", L.T("右端（時計の右）")),
+                };
+            var rows = new List<Border>();
+            foreach (var wid in shownIds)
+            {
+                string id = wid;
+                var info = BarWidgetCatalog.Find(id)!;
+                string cur = _s.BarWidgetZones.TryGetValue(id, out var z) && zoneChoices.Any(c => c.key == z) ? z : "Tray";
+                rows.Add(DropDownRow(L.T(info.Title), "", zoneChoices, cur, v =>
+                {
+                    if (v == "Tray") _s.BarWidgetZones.Remove(id);
+                    else _s.BarWidgetZones[id] = v;
+                }, on));
+            }
+            Group(p, "\uE8B0", L.T("表示中のウィジェットの位置"), L.T("各ウィジェットをバーやドックのどこに配置するかを選びます"), true, false, rows.ToArray());
+        }
     }
 
     /// <summary>ウィジェットの見た目を表す静的な絵（サンプルの値）。実物のウィジェットと同じ寸法・配色にそろえてある。</summary>
@@ -883,6 +936,10 @@ public sealed class SettingsWindow : Window
             ("Tokyo Night", ThemeMode.Dark, "#7AA2F7", BarTintMode.Custom, "#1A1B26"),
             ("Nord", ThemeMode.Dark, "#88C0D0", BarTintMode.Custom, "#2E3440"),
             ("Rosé Pine", ThemeMode.Dark, "#EBBCBA", BarTintMode.Custom, "#191724"),
+            ("Catppuccin Latte", ThemeMode.Light, "#8839EF", BarTintMode.Custom, "#EFF1F5"),
+            ("Tokyo Night Day", ThemeMode.Light, "#2E7DE9", BarTintMode.Custom, "#E1E2E7"),
+            ("Nord Light", ThemeMode.Light, "#5E81AC", BarTintMode.Custom, "#ECEFF4"),
+            ("Rosé Pine Dawn", ThemeMode.Light, "#D7827E", BarTintMode.Custom, "#FAF4ED"),
         };
         var row = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
         foreach (var (name, mode, accent, tint, barColor) in presets)
@@ -921,14 +978,26 @@ public sealed class SettingsWindow : Window
         return row;
     }
 
+    private void SetThemeMode(ThemeMode mode)
+    {
+        _s.Theme = mode;
+        if (_s.TaskbarTint == BarTintMode.Custom && Theme.ParseColor(_s.TaskbarCustomColor) is { } c)
+        {
+            double lum = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+            bool wantDark = Theme.ResolveIsDark(_s);
+            if (wantDark ? lum > 0.55 : lum < 0.45)
+                _s.TaskbarTint = BarTintMode.Theme;
+        }
+    }
+
     private void LookPage(StackPanel p)
     {
         p.Children.Add(Section(L.T("モード"), first: true));
         p.Children.Add(ChoiceCards(L.T("モード テーマ ライト ダーク"), new[]
         {
-            (L.T("Windows に合わせる"), "", _s.Theme == ThemeMode.System, (Action)(() => _s.Theme = ThemeMode.System), Art.ThemeSystem),
-            (L.T("ライト"), "", _s.Theme == ThemeMode.Light, () => _s.Theme = ThemeMode.Light, Art.ThemeLight),
-            (L.T("ダーク"), "", _s.Theme == ThemeMode.Dark, () => _s.Theme = ThemeMode.Dark, Art.ThemeDark),
+            (L.T("Windows に合わせる"), "", _s.Theme == ThemeMode.System, (Action)(() => SetThemeMode(ThemeMode.System)), Art.ThemeSystem),
+            (L.T("ライト"), "", _s.Theme == ThemeMode.Light, () => SetThemeMode(ThemeMode.Light), Art.ThemeLight),
+            (L.T("ダーク"), "", _s.Theme == ThemeMode.Dark, () => SetThemeMode(ThemeMode.Dark), Art.ThemeDark),
         }, true));
         var autoThemeChildren = new List<Border>
         {
@@ -1531,7 +1600,7 @@ public sealed class SettingsWindow : Window
         };
     }
 
-    private enum Art { Band, Island, WithApps, LeftEdge, ThemeSystem, ThemeLight, ThemeDark, PinsWindows, PinsOwn, FolderGrid, FolderStack, PreviewRow, PreviewStack }
+    private enum Art { Band, Island, Dock, WithApps, LeftEdge, ThemeSystem, ThemeLight, ThemeDark, PinsWindows, PinsOwn, FolderGrid, FolderStack, PreviewRow, PreviewStack }
 
     /// <summary>図付きの選択カード（ラジオボタン相当）。</summary>
     private FrameworkElement ChoiceCards(string name, (string title, string desc, bool selected, Action select, Art art)[] items, bool enabled)
@@ -1636,6 +1705,10 @@ public sealed class SettingsWindow : Window
             case Art.Island:
                 area.Children.Add(Isle(150, HorizontalAlignment.Center));
                 area.Children.Add(Isle(56, HorizontalAlignment.Right));
+                break;
+            case Art.Dock:
+                area.Children.Add(new Border { Height = 10, Background = bar, BorderBrush = T.Stroke, BorderThickness = new Thickness(0, 0, 0, 1), VerticalAlignment = VerticalAlignment.Top });
+                area.Children.Add(Isle(150, HorizontalAlignment.Center));
                 break;
             case Art.WithApps:
                 area.Children.Add(Isle(160, HorizontalAlignment.Center));
@@ -1763,14 +1836,15 @@ public sealed class SettingsWindow : Window
         if (_s.UseCustomTaskbar)
         {
             var edge = _s.TaskbarEdge;
-            bool top = edge == TaskbarEdge.Top, vertical = edge is TaskbarEdge.Left or TaskbarEdge.Right;
+            bool dockMode = _s.TaskbarStyle == TaskbarStyle.Dock;
+            bool top = !dockMode && edge == TaskbarEdge.Top, vertical = !dockMode && edge is TaskbarEdge.Left or TaskbarEdge.Right;
             var flow = vertical ? Orientation.Vertical : Orientation.Horizontal;
             bool floating = _s.TaskbarStyle == TaskbarStyle.Floating;
             bool left = _s.StartButtonPosition == StartButtonPosition.LeftEdge;
             bool center = _s.TaskbarAlignment == TaskbarAlignment.Center;
             // 余白は左右 X・上下 Y（画面を基準）。プレビューは縮小して描くので 0.7 倍
             double h = _s.TaskbarHeight * 0.7;
-            double mx = (floating ? _s.IslandMarginX : _s.BandMarginX) * 0.7, my = (floating ? _s.IslandMarginY : _s.BandMarginY) * 0.7;
+            double mx = (dockMode || floating ? _s.IslandMarginX : _s.BandMarginX) * 0.7, my = (dockMode || floating ? _s.IslandMarginY : _s.BandMarginY) * 0.7;
 
             var bar = vertical
                 ? new Grid
@@ -1851,6 +1925,37 @@ public sealed class SettingsWindow : Window
                 return r;
             }
 
+            if (dockMode)
+            {
+                double sh = Math.Clamp(_s.StatusBarHeight, 24, 44) * 0.7;
+                var topBar = new Grid { Height = sh, VerticalAlignment = VerticalAlignment.Top, Background = barBrush };
+                topBar.Children.Add(new Border { Height = 1, Background = T.Stroke, VerticalAlignment = VerticalAlignment.Bottom });
+                var leftRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                if (left) leftRow.Children.Add(StartIcons());
+                if (_s.ShowActiveAppTitle)
+                {
+                    var appLbl = UiKit.Label("Code", 10, T.Text);
+                    appLbl.FontWeight = FontWeights.SemiBold;
+                    if (left) appLbl.Margin = new Thickness(8, 0, 0, 0);
+                    leftRow.Children.Add(appLbl);
+                }
+                topBar.Children.Add(leftRow);
+                var rightRow = Tray();
+                rightRow.HorizontalAlignment = HorizontalAlignment.Right;
+                rightRow.VerticalAlignment = VerticalAlignment.Center;
+                rightRow.Margin = new Thickness(0, 0, 8, 0);
+                topBar.Children.Add(rightRow);
+                area.Children.Add(topBar);
+
+                floating = true; // 下部ドックは浮いた島として描画する
+                var dockContent = left ? Apps() : Stack2(StartIcons(), Gap(Apps(), 4));
+                var dockBox = Box(dockContent, HorizontalAlignment.Center);
+                var dockWrap = new Grid { Height = h, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, my) };
+                dockWrap.Children.Add(dockBox);
+                area.Children.Add(dockWrap);
+            }
+            else
+            {
             if (left && center)
             {
                 bar.Children.Add(Box(StartIcons(), HorizontalAlignment.Left));
@@ -1863,6 +1968,7 @@ public sealed class SettingsWindow : Window
             else bar.Children.Add(Box(Stack2(StartIcons(), Gap(Apps(), 4)), HorizontalAlignment.Center));
             bar.Children.Add(Box(Tray(), HorizontalAlignment.Right));
             area.Children.Add(bar);
+            }
         }
         else
         {

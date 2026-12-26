@@ -71,20 +71,21 @@ public sealed class ClockBarWidget : BarWidget
         }
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         _weekday = null; _dayNum = null; _progressCols = null;
-        var style = Vertical ? ClockStyle.TwoLines : s.ClockStyle;
+        var style = Vertical ? ClockStyle.TwoLines : (TileH < 32 ? ClockStyle.OneLine : s.ClockStyle);
         FrameworkElement content = stack;
         switch (style)
         {
             case ClockStyle.OneLine:
             {
                 // 時刻と日付を 1 行に（低いタスクバー向き）
-                _date.FontSize = 12;
+                if (TileH < 30) _time.FontSize = 11.5;
+                _date.FontSize = TileH < 30 ? 10.5 : 12;
                 _date.Opacity = 0.75;
-                _date.Margin = new Thickness(8, 0, 0, 0);
+                _date.Margin = new Thickness(0, 0, TileH < 30 ? 5 : 8, 0);
                 _date.VerticalAlignment = _time.VerticalAlignment = VerticalAlignment.Center;
                 var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-                row.Children.Add(_time);
                 row.Children.Add(_date);
+                row.Children.Add(_time);
                 content = row;
                 break;
             }

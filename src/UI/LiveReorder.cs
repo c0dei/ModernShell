@@ -56,6 +56,7 @@ public sealed class LiveReorder
     public Func<FrameworkElement, Point, bool>? DropOutside { get; set; }
     /// <summary>ドラッグ中、カーソルが動くたびに呼ばれる（引数: 要素, カーソルのパネル座標）。ほかのパネルへの差し込みの見た目に使う。</summary>
     public Action<FrameworkElement, Point>? DragMoved { get; set; }
+    public Action? DragEnded { get; set; }
 
     private int _gap = -1;
 
@@ -216,6 +217,7 @@ public sealed class LiveReorder
         item.Opacity = 1;
         Panel.SetZIndex(item, 0);
         foreach (var el in _items) Set(el, 0, animate: true);
+        DragEnded?.Invoke();
     }
 
     private void End()
@@ -225,6 +227,7 @@ public sealed class LiveReorder
         _drag = null;
         _justDragged = true;
         int from = _from, to = _to;
+        DragEnded?.Invoke();
 
         if (DropOutside != null && IsOutside(_last))
         {

@@ -164,22 +164,491 @@ public sealed class QuickSettingsBarWidget : BarWidget
         Card.ToolTip = L.T("クイック設定 (Win+A)") + (_netName.Length > 0 ? "\n" + _netName : "") + "\n" + vol;
     }
 
-    public override bool OpensSystemPanel => true;
+    private static ClickOpens Opens => (Settings.Current ?? new Settings()).QuickSettingsWidgetOpens;
+
+    public override bool OpensSystemPanel => Opens == ClickOpens.Windows;
 
     public override bool OnClick()
     {
+        if (Opens != ClickOpens.Windows) return false;
         // タスクバーを先に前面にしてから Win+A を送る（管理者として動くアプリが前面だと、キー操作が届かないため）
         if (Outer != null) TaskbarController.TakeForeground(Outer);
         SystemActions.QuickSettings();
         return true;
     }
 
+    public override FrameworkElement? BuildDetailsView() => Opens == ClickOpens.App ? new QuickSettingsDetailsView(ApplyVolume) : null;
+
     public override IEnumerable<MenuItemSpec> ExtraMenu() => new[]
     {
-        new MenuItemSpec("", L.T("クイック設定を開く"), () => OnClick()),
+        new MenuItemSpec("\uE713", L.T("クリックしたとき"), () => { })
+        {
+            Children = () => new[]
+            {
+                new MenuItemSpec(Opens == ClickOpens.Windows ? "\uE73E" : "", L.T("Windows のクイック設定"), () =>
+                {
+                    if (Settings.Current is { } c) { c.QuickSettingsWidgetOpens = ClickOpens.Windows; c.Save(); }
+                }),
+                new MenuItemSpec(Opens == ClickOpens.App ? "\uE73E" : "", L.T("アプリのクイック設定"), () =>
+                {
+                    if (Settings.Current is { } c) { c.QuickSettingsWidgetOpens = ClickOpens.App; c.Save(); }
+                }),
+            },
+        },
+        new MenuItemSpec("", L.T("クイック設定を開く"), () => { if (Outer != null) TaskbarController.TakeForeground(Outer); SystemActions.QuickSettings(); }),
         new MenuItemSpec(AudioControl.GetMuted() ? "" : "", AudioControl.GetMuted() ? L.T("ミュートを解除") : L.T("ミュート"), () => { AudioControl.SetMuted(!AudioControl.GetMuted()); ApplyVolume(); }),
         new MenuItemSpec("", L.T("ネットワークとインターネットの設定"), () => Launcher.Open("ms-settings:network")),
         new MenuItemSpec("", L.T("サウンドの設定"), () => Launcher.Open("ms-settings:sound")),
         MenuItemSpec.Separator,
     };
+}
+
+/// <summary>上部ステータスバーや上端配置でも違和感なく開ける、Windows 11 クイック設定風の独自パネル。</summary>
+internal sealed class QuickSettingsDetailsView : Border
+{
+    private readonly Action _onVolumeChanged;
+    private readonly Grid _pageHost = new();
+    private readonly StackPanel _mainPage = new();
+    private readonly StackPanel _wifiPage = new();
+    private readonly StackPanel _btPage = new();
+
+    private Tile _wifiBtn = null!, _wifiMore = null!, _btBtn = null!, _btMore = null!, _themeBtn = null!, _airBtn = null!;
+    private Border _wifiDiv = null!, _btDiv = null!;
+    private TextBlock _wifiLabel = null!, _btLabel = null!, _themeLabel = null!, _airLabel = null!, _volText = null!;
+    private FluentSlider _volSlider = null!;
+    private StackPanel _wifiList = null!, _btList = null!;
+    private ToggleSwitch _wifiSwitch = null!, _btSwitch = null!;
+    private bool _wifiOn, _btOn, _airOn, _syncing;
+
+    public QuickSettingsDetailsView(Action onVolumeChanged)
+    {
+        _onVolumeChanged = onVolumeChanged;
+        Width = 272;
+        Padding = new Thickness(12);
+
+        BuildMainPage();
+        BuildSubPage(_wifiPage, "Wi-Fi", out _wifiSwitch, out _wifiList, L.T("その他の Wi-Fi 設定"), "ms-settings:network-wifi",
+            async on => { await NetworkControl.SetRadioAsync(on); await RefreshMainAsync(); await LoadWifiListAsync(false); },
+            () => _ = LoadWifiListAsync(true));
+        BuildSubPage(_btPage, "Bluetooth", out _btSwitch, out _btList, L.T("その他の Bluetooth 設定"), "ms-settings:bluetooth",
+            async on => { await RadioControl.SetBluetoothAsync(on); await RefreshMainAsync(); await LoadBtListAsync(); },
+            () => _ = LoadBtListAsync());
+
+        _wifiPage.Visibility = Visibility.Collapsed;
+        _btPage.Visibility = Visibility.Collapsed;
+        _pageHost.Children.Add(_mainPage);
+        _pageHost.Children.Add(_wifiPage);
+        _pageHost.Children.Add(_btPage);
+        Child = _pageHost;
+
+        Loaded += async (_, _) => await RefreshMainAsync();
+    }
+
+    private void ShowPage(StackPanel page)
+    {
+        _mainPage.Visibility = page == _mainPage ? Visibility.Visible : Visibility.Collapsed;
+        _wifiPage.Visibility = page == _wifiPage ? Visibility.Visible : Visibility.Collapsed;
+        _btPage.Visibility = page == _btPage ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BuildMainPage()
+    {
+        var t = Theme.Current;
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.RowDefinitions.Add(new RowDefinition());
+        grid.RowDefinitions.Add(new RowDefinition());
+
+        var (wCell, wBtn, wMore, wDiv, wLbl) = MakeSplitCell("\uE701", "Wi-Fi", async () =>
+        {
+            await NetworkControl.SetRadioAsync(!_wifiOn);
+            await RefreshMainAsync();
+        }, () => { ShowPage(_wifiPage); _ = LoadWifiListAsync(true); });
+        _wifiBtn = wBtn; _wifiMore = wMore; _wifiDiv = wDiv; _wifiLabel = wLbl;
+
+        var (bCell, bBtn, bMore, bDiv, bLbl) = MakeSplitCell("\uE702", "Bluetooth", async () =>
+        {
+            await RadioControl.SetBluetoothAsync(!_btOn);
+            await RefreshMainAsync();
+        }, () => { ShowPage(_btPage); _ = LoadBtListAsync(); });
+        _btBtn = bBtn; _btMore = bMore; _btDiv = bDiv; _btLabel = bLbl;
+
+        var (tCell, tBtn, tLbl) = MakeToggleCell("\uE793", L.T("ライト / ダーク"), ToggleTheme);
+        _themeBtn = tBtn; _themeLabel = tLbl;
+
+        var (aCell, aBtn, aLbl) = MakeToggleCell("\uE709", L.T("機内モード"), async () =>
+        {
+            await RadioControl.SetAllRadiosAsync(_airOn);
+            await RefreshMainAsync();
+        });
+        _airBtn = aBtn; _airLabel = aLbl;
+
+        Grid.SetColumn(wCell, 0); Grid.SetRow(wCell, 0); wCell.Margin = new Thickness(0, 0, 8, 10);
+        Grid.SetColumn(bCell, 1); Grid.SetRow(bCell, 0); bCell.Margin = new Thickness(0, 0, 0, 10);
+        Grid.SetColumn(tCell, 0); Grid.SetRow(tCell, 1); tCell.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumn(aCell, 1); Grid.SetRow(aCell, 1);
+
+        grid.Children.Add(wCell);
+        grid.Children.Add(bCell);
+        grid.Children.Add(tCell);
+        grid.Children.Add(aCell);
+        _mainPage.Children.Add(grid);
+
+        // 音量スライダー
+        var volRow = new Grid { Margin = new Thickness(0, 2, 0, 10) };
+        volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        volRow.ColumnDefinitions.Add(new ColumnDefinition());
+        volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        bool muted = AudioControl.Available && AudioControl.GetMuted();
+        int vol = AudioControl.Available ? AudioControl.GetVolume() : 0;
+        var muteBtn = new Tile
+        {
+            Width = 30, Height = 30, CornerRadius = t.Corner(6),
+            Child = UiKit.Glyph(muted ? "\uE74F" : "\uE767", 14, t.Text),
+            ToolTip = L.T("ミュート"),
+        };
+        muteBtn.Click += _ =>
+        {
+            if (!AudioControl.Available) return;
+            AudioControl.SetMuted(!AudioControl.GetMuted());
+            bool m = AudioControl.GetMuted();
+            muteBtn.Child = UiKit.Glyph(m ? "\uE74F" : "\uE767", 14, t.Text);
+            _onVolumeChanged();
+        };
+        Grid.SetColumn(muteBtn, 0);
+
+        _volSlider = new FluentSlider(0, 100, vol) { Width = double.NaN, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(8, 0, 8, 0) };
+        _volText = UiKit.Label(vol + "%", 12, t.TextSecondary);
+        _volText.VerticalAlignment = VerticalAlignment.Center;
+        _volText.MinWidth = 32;
+        _volText.TextAlignment = TextAlignment.Right;
+        _volSlider.ValueChanged += v =>
+        {
+            int iv = (int)Math.Round(v);
+            if (AudioControl.Available) AudioControl.SetVolume(iv);
+            _volText.Text = iv + "%";
+            _onVolumeChanged();
+        };
+        Grid.SetColumn(_volSlider, 1);
+        Grid.SetColumn(_volText, 2);
+        var soundBtn = new Tile
+        {
+            Width = 26, Height = 26, CornerRadius = t.Corner(6), Margin = new Thickness(4, 0, 0, 0),
+            Child = UiKit.Glyph("\uE9E9", 12, t.TextSecondary), ToolTip = L.T("サウンドの設定"),
+        };
+        soundBtn.Click += _ => Launcher.Open("ms-settings:sound");
+        Grid.SetColumn(soundBtn, 3);
+        volRow.Children.Add(muteBtn);
+        volRow.Children.Add(_volSlider);
+        volRow.Children.Add(_volText);
+        volRow.Children.Add(soundBtn);
+        _mainPage.Children.Add(volRow);
+
+        // フッター
+        var footer = new Border { BorderBrush = t.Divider, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 8, 0, 0) };
+        var settingsBtn = new Tile
+        {
+            Width = 30, Height = 28, CornerRadius = t.Corner(6), HorizontalAlignment = HorizontalAlignment.Right,
+            Child = UiKit.Glyph("\uE713", 13, t.TextSecondary), ToolTip = L.T("Windows の設定"),
+        };
+        settingsBtn.Click += _ => Launcher.Open("ms-settings:");
+        footer.Child = settingsBtn;
+        _mainPage.Children.Add(footer);
+    }
+
+    private (StackPanel cell, Tile left, Tile right, Border div, TextBlock label) MakeSplitCell(string glyph, string title, Func<System.Threading.Tasks.Task> onToggle, Action onMore)
+    {
+        var t = Theme.Current;
+        var split = new Grid { Height = 40 };
+        split.ColumnDefinitions.Add(new ColumnDefinition());
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+
+        var left = new Tile
+        {
+            CornerRadius = new CornerRadius(t.Radius, 0, 0, t.Radius),
+            RestBackground = t.Surface, RestBorderBrush = t.Stroke, BorderThickness = new Thickness(1, 1, 0, 1),
+            Child = UiKit.Glyph(glyph, 15, t.Text),
+        };
+        left.Click += async _ => await onToggle();
+        Grid.SetColumn(left, 0);
+
+        var div = new Border { Background = t.Stroke };
+        Grid.SetColumn(div, 1);
+
+        var right = new Tile
+        {
+            CornerRadius = new CornerRadius(0, t.Radius, t.Radius, 0),
+            RestBackground = t.Surface, RestBorderBrush = t.Stroke, BorderThickness = new Thickness(0, 1, 1, 1),
+            Child = UiKit.Glyph("\uE76C", 10, t.Text),
+        };
+        right.Click += _ => onMore();
+        Grid.SetColumn(right, 2);
+
+        split.Children.Add(left);
+        split.Children.Add(div);
+        split.Children.Add(right);
+
+        var lbl = UiKit.Label(title, 11.5, t.TextSecondary);
+        lbl.HorizontalAlignment = HorizontalAlignment.Center;
+        lbl.Margin = new Thickness(0, 5, 0, 0);
+
+        var cell = new StackPanel();
+        cell.Children.Add(split);
+        cell.Children.Add(lbl);
+        return (cell, left, right, div, lbl);
+    }
+
+    private (StackPanel cell, Tile btn, TextBlock label) MakeToggleCell(string glyph, string title, Func<System.Threading.Tasks.Task> onToggle)
+    {
+        var t = Theme.Current;
+        var btn = new Tile
+        {
+            Height = 40, CornerRadius = t.Corner(t.Radius),
+            RestBackground = t.Surface, RestBorderBrush = t.Stroke, BorderThickness = new Thickness(1),
+            Child = UiKit.Glyph(glyph, 15, t.Text),
+        };
+        btn.Click += async _ => await onToggle();
+        var lbl = UiKit.Label(title, 11.5, t.TextSecondary);
+        lbl.HorizontalAlignment = HorizontalAlignment.Center;
+        lbl.Margin = new Thickness(0, 5, 0, 0);
+        var cell = new StackPanel();
+        cell.Children.Add(btn);
+        cell.Children.Add(lbl);
+        return (cell, btn, lbl);
+    }
+
+    private (StackPanel cell, Tile btn, TextBlock label) MakeToggleCell(string glyph, string title, Action onToggle)
+        => MakeToggleCell(glyph, title, () => { onToggle(); return System.Threading.Tasks.Task.CompletedTask; });
+
+    private void BuildSubPage(StackPanel page, string title, out ToggleSwitch toggle, out StackPanel listPanel, string moreLabel, string moreUri, Func<bool, System.Threading.Tasks.Task> onToggle, Action onRefresh)
+    {
+        var t = Theme.Current;
+        var header = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var back = new Tile { Width = 28, Height = 28, CornerRadius = t.Corner(6), Child = UiKit.Glyph("\uE72B", 13, t.Text) };
+        back.Click += _ => { ShowPage(_mainPage); var __ = RefreshMainAsync(); };
+        Grid.SetColumn(back, 0);
+
+        var titleLbl = UiKit.Label(title, 14, t.Text, FontWeights.SemiBold);
+        titleLbl.VerticalAlignment = VerticalAlignment.Center;
+        titleLbl.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(titleLbl, 1);
+
+        toggle = new ToggleSwitch(false);
+        var sw = toggle;
+        toggle.Toggled += async v => { if (!_syncing) await onToggle(v); };
+        Grid.SetColumn(toggle, 2);
+
+        header.Children.Add(back);
+        header.Children.Add(titleLbl);
+        header.Children.Add(toggle);
+        page.Children.Add(header);
+
+        listPanel = new StackPanel();
+        var scroll = new ScrollViewer
+        {
+            MaxHeight = 230, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = listPanel,
+        };
+        page.Children.Add(scroll);
+
+        var footer = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        footer.ColumnDefinitions.Add(new ColumnDefinition());
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var more = new Tile
+        {
+            Padding = new Thickness(8, 5, 8, 5), CornerRadius = t.Corner(6), HorizontalAlignment = HorizontalAlignment.Left,
+            Child = UiKit.Label(moreLabel, 11.5, t.TextSecondary),
+        };
+        more.Click += _ => Launcher.Open(moreUri);
+        var refresh = new Tile
+        {
+            Width = 28, Height = 28, CornerRadius = t.Corner(6),
+            Child = UiKit.Glyph("\uE72C", 13, t.TextSecondary), ToolTip = L.T("再スキャン"),
+        };
+        refresh.Click += _ => onRefresh();
+        Grid.SetColumn(more, 0);
+        Grid.SetColumn(refresh, 1);
+        footer.Children.Add(more);
+        footer.Children.Add(refresh);
+        page.Children.Add(footer);
+    }
+
+    private static void PaintActive(Tile btn, bool on)
+    {
+        var t = Theme.Current;
+        btn.RestBackground = on ? t.AccentBrush : t.Surface;
+        btn.RestBorderBrush = on ? t.AccentBrush : t.Stroke;
+        if (btn.Child is TextBlock tb) tb.Foreground = on ? t.OnAccent : t.Text;
+    }
+
+    private static void PaintSplit(Tile left, Tile right, Border div, bool on)
+    {
+        PaintActive(left, on);
+        PaintActive(right, on);
+        if (on)
+        {
+            var b = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+            b.Freeze();
+            div.Background = b;
+        }
+        else div.Background = Theme.Current.Stroke;
+    }
+
+    private void ToggleTheme()
+    {
+        if (Settings.Current is not { } s) return;
+        bool nextDark = !Theme.Current.IsDark;
+        s.Theme = nextDark ? ThemeMode.Dark : ThemeMode.Light;
+        if (s.TaskbarTint == BarTintMode.Custom && Theme.ParseColor(s.TaskbarCustomColor) is { } c)
+        {
+            double lum = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+            if (nextDark ? lum > 0.55 : lum < 0.45) s.TaskbarTint = BarTintMode.Theme;
+        }
+        s.Save();
+        _themeLabel.Text = nextDark ? L.T("ダーク") : L.T("ライト");
+        PaintActive(_themeBtn, !nextDark);
+    }
+
+    private async System.Threading.Tasks.Task RefreshMainAsync()
+    {
+        var t = Theme.Current;
+        _themeLabel.Text = t.IsDark ? L.T("ダーク") : L.T("ライト");
+        PaintActive(_themeBtn, !t.IsDark);
+
+        try
+        {
+            var net = await NetworkControl.GetStatusAsync();
+            _wifiOn = net.RadioOn;
+            _wifiLabel.Text = net.Wired ? "Ethernet"
+                : net.Connected ? (string.IsNullOrEmpty(net.Name) ? L.T("オン") : net.Name)
+                : net.RadioOn ? L.T("オン") : L.T("オフ");
+            PaintSplit(_wifiBtn, _wifiMore, _wifiDiv, _wifiOn);
+        }
+        catch { }
+
+        try
+        {
+            var (hasBt, btOn) = await RadioControl.GetBluetoothStateAsync();
+            _btOn = hasBt && btOn;
+            bool btConn = _btOn && await RadioControl.BluetoothConnectedAsync();
+            _btLabel.Text = !hasBt || !_btOn ? L.T("オフ") : btConn ? L.T("接続済み") : L.T("未接続");
+            PaintSplit(_btBtn, _btMore, _btDiv, _btOn);
+        }
+        catch { }
+
+        try
+        {
+            _airOn = await RadioControl.AirplaneAsync();
+            _airLabel.Text = L.T("機内モード");
+            PaintActive(_airBtn, _airOn);
+        }
+        catch { }
+    }
+
+    private async System.Threading.Tasks.Task LoadWifiListAsync(bool rescan)
+    {
+        var t = Theme.Current;
+        _wifiList.Children.Clear();
+        _wifiList.Children.Add(UiKit.Label(L.T("読み込み中..."), 12, t.TextSecondary));
+        var st = await NetworkControl.GetStatusAsync();
+        _syncing = true; _wifiSwitch.IsOn = st.RadioOn; _syncing = false;
+        if (!st.RadioOn)
+        {
+            _wifiList.Children.Clear();
+            _wifiList.Children.Add(UiKit.Label(L.T("オフ"), 12, t.TextSecondary));
+            return;
+        }
+        var nets = await NetworkControl.NetworksAsync(rescan);
+        _wifiList.Children.Clear();
+        if (nets.Count == 0)
+        {
+            _wifiList.Children.Add(UiKit.Label(L.T("ネットワークが見つかりません"), 12, t.TextSecondary));
+            return;
+        }
+        foreach (var n in nets)
+        {
+            bool connected = st.Connected && string.Equals(st.Name, n.Ssid, StringComparison.OrdinalIgnoreCase);
+            _wifiList.Children.Add(MakeListItem(n.Secure ? "\uE874" : "\uE701", n.Ssid, connected, async status =>
+            {
+                if (connected) NetworkControl.Disconnect();
+                else
+                {
+                    status.Text = L.T("接続中...");
+                    await NetworkControl.ConnectAsync(n.Ssid);
+                }
+                await RefreshMainAsync();
+                await LoadWifiListAsync(false);
+            }));
+        }
+    }
+
+    private async System.Threading.Tasks.Task LoadBtListAsync()
+    {
+        var t = Theme.Current;
+        _btList.Children.Clear();
+        _btList.Children.Add(UiKit.Label(L.T("読み込み中..."), 12, t.TextSecondary));
+        var (_, btOn) = await RadioControl.GetBluetoothStateAsync();
+        _syncing = true; _btSwitch.IsOn = btOn; _syncing = false;
+        if (!btOn)
+        {
+            _btList.Children.Clear();
+            _btList.Children.Add(UiKit.Label(L.T("オフ"), 12, t.TextSecondary));
+            return;
+        }
+        var devs = await RadioControl.GetBluetoothDevicesAsync();
+        _btList.Children.Clear();
+        if (devs.Count == 0)
+        {
+            _btList.Children.Add(UiKit.Label(L.T("デバイスが見つかりません"), 12, t.TextSecondary));
+            return;
+        }
+        foreach (var d in devs)
+        {
+            _btList.Children.Add(MakeListItem("\uE702", d.Name, d.Connected, async status =>
+            {
+                status.Text = d.Connected ? L.T("切断") : L.T("接続中...");
+                bool ok = await RadioControl.ToggleBluetoothAudioAsync(d.Id, !d.Connected);
+                if (!ok) Launcher.Open("ms-settings:bluetooth");
+                else
+                {
+                    await RefreshMainAsync();
+                    await LoadBtListAsync();
+                }
+            }));
+        }
+    }
+
+    private static Tile MakeListItem(string glyph, string nameText, bool connected, Func<TextBlock, System.Threading.Tasks.Task> onClick)
+    {
+        var t = Theme.Current;
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var ic = UiKit.Glyph(glyph, 15, connected ? t.AccentBrush : t.Text);
+        ic.Margin = new Thickness(0, 0, 10, 0);
+        var name = UiKit.Label(nameText, 12.5, t.Text, connected ? FontWeights.SemiBold : FontWeights.Normal);
+        name.VerticalAlignment = VerticalAlignment.Center;
+        var status = UiKit.Label(connected ? L.T("接続済み") : "", 11, t.AccentBrush);
+        status.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(ic, 0); Grid.SetColumn(name, 1); Grid.SetColumn(status, 2);
+        row.Children.Add(ic); row.Children.Add(name); row.Children.Add(status);
+
+        var item = new Tile
+        {
+            Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 1, 0, 1),
+            CornerRadius = t.Corner(6), Child = row,
+        };
+        item.Click += async _ => await onClick(status);
+        return item;
+    }
 }

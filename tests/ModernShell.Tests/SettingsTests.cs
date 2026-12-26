@@ -192,4 +192,36 @@ public class SettingsTests
         Assert.Equal("new text", File.ReadAllText(path));
         Assert.Equal("important", File.ReadAllText(Assert.Single(Directory.GetFiles(_dir, "notes.broken-*.txt"))));
     }
+
+    [Fact]
+    public void DockStyle_And_LayoutProfile_RoundTrip()
+    {
+        var s = new Settings
+        {
+            TaskbarStyle = TaskbarStyle.Dock,
+            ShowActiveAppTitle = false,
+            StatusBarHeight = 28,
+            AutoHideDock = true,
+            OverlayDock = true,
+            QuickSettingsWidgetOpens = ClickOpens.Windows,
+        };
+        s.Save();
+
+        var loaded = Settings.Load();
+        Assert.Equal(TaskbarStyle.Dock, loaded.TaskbarStyle);
+        Assert.False(loaded.ShowActiveAppTitle);
+        Assert.Equal(28, loaded.StatusBarHeight);
+        Assert.True(loaded.AutoHideDock);
+        Assert.True(loaded.OverlayDock);
+        Assert.Equal(ClickOpens.Windows, loaded.QuickSettingsWidgetOpens);
+
+        var profile = LayoutProfile.Capture(loaded);
+        var target = new Settings();
+        profile.ApplyTo(target);
+        Assert.Equal(TaskbarStyle.Dock, target.TaskbarStyle);
+        Assert.False(target.ShowActiveAppTitle);
+        Assert.Equal(28, target.StatusBarHeight);
+        Assert.True(target.AutoHideDock);
+        Assert.True(target.OverlayDock);
+    }
 }

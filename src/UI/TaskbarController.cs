@@ -35,6 +35,7 @@ public sealed partial class TaskbarController : IDisposable
     private readonly ShellHost _shell;
     private readonly Dispatcher _dispatcher;
     private readonly AppBarReservation _reservation = new();
+    private readonly AppBarReservation _dockReservation = new();
     private readonly List<BarSurface> _surfaces = new();
     private readonly DispatcherTimer _clock, _status, _appsDebounce, _appsSoftDebounce, _trayDebounce, _displayDebounce;
     private readonly List<string> _order = new(); // 実行中ボタンの並び順を安定させる
@@ -45,7 +46,7 @@ public sealed partial class TaskbarController : IDisposable
     private Tile? _overflowButton;
     private FrameworkElement? _trayHost;
     private FrameworkElement? _startGroupEl;
-    private TextBlock? _time, _date;
+    private TextBlock? _time, _date, _activeAppTitle;
     private Popup? _overflowPopup;
     private bool _trayEditMode;
 
@@ -55,10 +56,10 @@ public sealed partial class TaskbarController : IDisposable
     public event Action? OpenSettingsRequested;
     public event Action? ExitRequested;
 
-    public TaskbarEdge Edge => _settings.TaskbarEdge;
+    public TaskbarEdge Edge => DockMode ? TaskbarEdge.Bottom : _settings.TaskbarEdge;
     public bool IsTop => Edge == TaskbarEdge.Top;
     /// <summary>左右の端に置く縦向きのタスクバーか。</summary>
-    public bool Vertical => Edge is TaskbarEdge.Left or TaskbarEdge.Right;
+    public bool Vertical => !DockMode && Edge is TaskbarEdge.Left or TaskbarEdge.Right;
     /// <summary>ボタンなどを並べる向き（横のバーなら横、縦のバーなら縦）。</summary>
     private Orientation Flow => Vertical ? Orientation.Vertical : Orientation.Horizontal;
     /// <summary>ボタンどうしのすき間（並べる向きに合わせる）。</summary>
@@ -71,14 +72,19 @@ public sealed partial class TaskbarController : IDisposable
     /// across = 画面の端からバーまでの距離、along = バーの両端（端に沿った方向の始まりと終わり）の余白。
     /// </summary>
     private (double across, double along) Margins =>
-        Floating
-            ? (Vertical ? (_settings.IslandMarginX, _settings.IslandMarginY) : (_settings.IslandMarginY, _settings.IslandMarginX))
-            : (Vertical ? (_settings.BandMarginX, _settings.BandMarginY) : (_settings.BandMarginY, _settings.BandMarginX));
+        DockMode
+            ? (_settings.IslandMarginY, _settings.IslandMarginX)
+            : Floating
+                ? (Vertical ? (_settings.IslandMarginX, _settings.IslandMarginY) : (_settings.IslandMarginY, _settings.IslandMarginX))
+                : (Vertical ? (_settings.BandMarginX, _settings.BandMarginY) : (_settings.BandMarginY, _settings.BandMarginX));
     private bool Floating => _settings.TaskbarStyle == TaskbarStyle.Floating;
+    private bool DockMode => _settings.TaskbarStyle == TaskbarStyle.Dock;
     private bool StartAtLeftEdge => _settings.StartButtonPosition == StartButtonPosition.LeftEdge;
-    public Win32.RECT BarRect => _reservation.Rect;
+    public Win32.RECT BarRect => DockMode ? _dockReservation.Rect : _reservation.Rect;
+    public Win32.RECT StartBarRect => DockMode && StartAtLeftEdge ? _reservation.Rect : BarRect;
+    public TaskbarEdge StartEdge => DockMode && StartAtLeftEdge ? TaskbarEdge.Top : Edge;
     /// <summary>スタートメニューを中央に出すか（スタートボタンが中央のかたまりにあるとき）。</summary>
-    public bool StartCentered => _settings.TaskbarAlignment == TaskbarAlignment.AllCenter || !StartAtLeftEdge && _settings.TaskbarAlignment == TaskbarAlignment.Center;
+    public bool StartCentered => DockMode ? !StartAtLeftEdge : (_settings.TaskbarAlignment == TaskbarAlignment.AllCenter || !StartAtLeftEdge && _settings.TaskbarAlignment == TaskbarAlignment.Center);
 
     private readonly WindowsPins _windowsPins;
     private readonly ThumbnailPreview _preview;
@@ -88,6 +94,7 @@ public sealed partial class TaskbarController : IDisposable
     // ---- 大きさ（設定の高さ・アイコンサイズから算出）----
     /// <summary>ボタンの高さ。バーの高さより少し小さくする。</summary>
     private double TileH => _settings.TaskbarTileHeight;
+    private double StatusTileH => DockMode ? Math.Clamp(_settings.StatusBarHeight - (_settings.StatusBarHeight <= 28 ? 2 : 4), 20, 36) : TileH;
     private double IconSz => _settings.TaskbarIconSize;
     /// <summary>ボタンの幅（アイコンが大きいほど広く、バーが低いほど詰める）。</summary>
     private double TileW => Math.Max(TileH, IconSz + 16);
@@ -129,7 +136,8 @@ public sealed partial class TaskbarController : IDisposable
         Theme.Changed += OnThemeChanged;
         _reservation.PositionChanged += Arrange;
         _reservation.FullscreenChanged += _ => OnFullscreenChanged();
-        _reservation.ForegroundChanged += ImeMayHaveChanged;
+        _reservation.ForegroundChanged += OnForegroundChanged;
+        _dockReservation.PositionChanged += Arrange;
         NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
     }
 
@@ -170,9 +178,12 @@ public sealed partial class TaskbarController : IDisposable
         _toolTipHooked = true;
         EventManager.RegisterClassHandler(typeof(Tile), FrameworkElement.ToolTipOpeningEvent, new ToolTipEventHandler((s, _) =>
         {
-            if (s is not Tile tile || Window.GetWindow(tile) is not BarSurface) return;
+            if (s is not Tile tile || Window.GetWindow(tile) is not BarSurface surface) return;
             // ボタンの画面の内側に、少し離して出す（カーソルに重ならないように）
-            var edge = Settings.Current?.TaskbarEdge ?? TaskbarEdge.Bottom;
+            var style = Settings.Current?.TaskbarStyle ?? TaskbarStyle.Band;
+            var edge = style == TaskbarStyle.Dock
+                ? (surface.Placement == BarSurface.Anchor.Fill ? TaskbarEdge.Top : TaskbarEdge.Bottom)
+                : (Settings.Current?.TaskbarEdge ?? TaskbarEdge.Bottom);
             ToolTipService.SetPlacement(tile, edge switch { TaskbarEdge.Top => PlacementMode.Bottom, TaskbarEdge.Left => PlacementMode.Right, TaskbarEdge.Right => PlacementMode.Left, _ => PlacementMode.Top });
             ToolTipService.SetVerticalOffset(tile, edge switch { TaskbarEdge.Top => 6, TaskbarEdge.Bottom => -6, _ => 0 });
             ToolTipService.SetHorizontalOffset(tile, edge switch { TaskbarEdge.Left => 6, TaskbarEdge.Right => -6, _ => 0 });
@@ -286,7 +297,8 @@ public sealed partial class TaskbarController : IDisposable
         _settings.MagnifyOnHover, _settings.MagnifyScale, _settings.MagnifyNeighbors, _settings.ShowTaskbarLabels, _settings.GroupTaskbarButtons, _settings.TaskbarPinSource, _settings.CornerRadius,
         _settings.MultiMonitorTaskbar, _settings.AutoHideTaskbar, _settings.TaskbarEdgeOffset, _settings.TaskbarPill, _settings.ShowBarDividers, _settings.ClockAlign, _settings.ClockStyle, _settings.ClockTimeFormat, _settings.ClockDateFormat, _settings.TaskbarTint, _settings.TaskbarCustomColor, string.Join(",", _settings.BarWidgets.Select(w => w + ":" + (_settings.BarWidgetZones.GetValueOrDefault(w) ?? "Tray"))), _settings.TaskbarOpacity, _settings.TaskbarBackground, _settings.BandMarginX, _settings.BandMarginY, _settings.Language,
         _settings.SystemWidgetStyle, _settings.CpuWidgetStyle, _settings.MemoryWidgetStyle, _settings.DiskWidgetStyle, _settings.GpuWidgetStyle, _settings.VolumeWidgetStyle, _settings.NetSpeedWidgetStyle, _settings.TaskViewWidgetStyle, _settings.SearchWidgetStyle, _settings.EverythingWidgetStyle, string.Join(",", _settings.BarWidgetsNoBackground),
-        _settings.NowPlayingStyle, _settings.NowPlayingThumbnail, _settings.NowPlayingWave, _settings.NowPlayingWavePlacement, _settings.NowPlayingProgress, _settings.NowPlayingProgressStyle, _settings.NowPlayingTextWidth, _settings.NowPlayingScroll);
+        _settings.NowPlayingStyle, _settings.NowPlayingThumbnail, _settings.NowPlayingWave, _settings.NowPlayingWavePlacement, _settings.NowPlayingProgress, _settings.NowPlayingProgressStyle, _settings.NowPlayingTextWidth, _settings.NowPlayingScroll,
+        _settings.ShowActiveAppTitle, _settings.StatusBarHeight, _settings.AutoHideDock, _settings.OverlayDock);
     private void OnNetworkChanged(object? s, NetworkAvailabilityEventArgs e)
     {
         _online = e.IsAvailable;
@@ -299,6 +311,23 @@ public sealed partial class TaskbarController : IDisposable
     public void Rebuild()
     {
         StallDetector.Phase = "taskbar: rebuild";
+        try
+        {
+            RebuildCore();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("taskbar rebuild failed (restoring native taskbar)", ex);
+            foreach (var s in _surfaces) { try { s.Close(); } catch { } }
+            _surfaces.Clear();
+            _dockReservation.Remove();
+            _reservation.Remove();
+            NativeTaskbar.Restore();
+        }
+    }
+
+    private void RebuildCore()
+    {
         _layoutKey = LayoutKey();
         CloseOpenFolder();
         SyncWallpaperWatch();
@@ -310,18 +339,117 @@ public sealed partial class TaskbarController : IDisposable
         var t = Theme.Current;
         double h = _settings.TaskbarHeight;
         BuildBarWidgetHosts();
-        var startGroup = StartGroup(t);
+        var startGroup = StartGroup(t, DockMode && StartAtLeftEdge ? StatusTileH : null);
         _startGroupEl = startGroup;
         _apps =new StackPanel { Orientation = Flow, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         var tray = TrayGroup(t);
         _trayHost = tray;
-        // 「アプリの右隣」のウィジェットは、アプリのボタンと一緒に並べる（ボタンの作り直しで消えないよう別の入れ物に入れておく）
-        FrameworkElement appsArea = _barHosts.TryGetValue("Apps", out var afterApps) ? Stack(_apps, afterApps) : _apps;
+        // 「アプリの右隣」のウィジェットは、帯・アイランド時はアプリのボタンと一緒に並べる（DockMode では上部ステータスバー中央に置く）
+        FrameworkElement appsArea = !DockMode && _barHosts.TryGetValue("Apps", out var afterApps) ? Stack(_apps, afterApps) : _apps;
 
         // 並べる向きの「始まり」「中央」「終わり」。横のバーなら 左・中央・右、縦のバーなら 上・中央・下
         var (across, along) = Margins;
-        if (!Floating)
+        if (DockMode)
         {
+            // ---- ドック＋ステータスバー: 上部に密着したステータスバー、下部に浮いたアプリドック ----
+            double statusH = Math.Clamp(_settings.StatusBarHeight, 24, 44);
+            var statusGrid = new Grid();
+            _bandGrid = statusGrid;
+            statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            statusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var line = new Border { Height = 1, Background = t.Stroke, VerticalAlignment = VerticalAlignment.Bottom };
+            Grid.SetColumnSpan(line, 2);
+            statusGrid.Children.Add(line);
+
+            _barHosts.TryGetValue("Edge", out var edgeTop);
+            _activeAppTitle = _settings.ShowActiveAppTitle
+                ? new TextBlock
+                {
+                    FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = t.Text,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0),
+                    MaxWidth = 240, TextTrimming = TextTrimming.CharacterEllipsis,
+                }
+                : null;
+
+            var leftCluster = Stack(StartAtLeftEdge ? startGroup : null, _activeAppTitle, edgeTop);
+            Place(statusGrid, leftCluster, 0, Alignment.Start);
+            tray.Children.Add(ShowDesktopSliver());
+            Place(statusGrid, tray, 1, Alignment.End);
+            if (_barHosts.TryGetValue("Apps", out var centerWidgets))
+            {
+                centerWidgets.HorizontalAlignment = HorizontalAlignment.Center;
+                centerWidgets.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumnSpan(centerWidgets, 2);
+                statusGrid.Children.Add(centerWidgets);
+                void FitCenter()
+                {
+                    if (statusGrid.ActualWidth <= 0) return;
+                    double side = Math.Max(leftCluster.ActualWidth + 16, tray.ActualWidth + 16);
+                    centerWidgets.MaxWidth = Math.Max(48, statusGrid.ActualWidth - 2 * side);
+                }
+                statusGrid.SizeChanged += (_, _) => FitCenter();
+                leftCluster.SizeChanged += (_, _) => FitCenter();
+                tray.SizeChanged += (_, _) => FitCenter();
+            }
+            BuildZoneOverlay(statusGrid, t);
+
+            AddSurface(BarSurface.Anchor.Fill, statusH, statusGrid);
+            _barHosts.TryGetValue("DockLeft", out var dockLeft);
+            _barHosts.TryGetValue("DockRight", out var dockRight);
+            var dockLeftEl = StartAtLeftEdge ? dockLeft : Stack(startGroup, dockLeft);
+            var appsScroll = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                CanContentScroll = false,
+                Content = _apps,
+            };
+            void UpdateDockScroll()
+            {
+                double maxW = (_dockReservation.Rect.Width > 0 ? _dockReservation.Rect.Width / (_surfaces.LastOrDefault()?.Scale ?? 1.0) : SystemParameters.PrimaryScreenWidth) * 0.78;
+                bool overflow = _apps.ActualWidth > maxW;
+                var want = overflow ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Disabled;
+                if (appsScroll.HorizontalScrollBarVisibility != want)
+                    appsScroll.HorizontalScrollBarVisibility = want;
+            }
+            _apps.SizeChanged += (_, _) => UpdateDockScroll();
+            appsScroll.PreviewMouseWheel += (_, e) =>
+            {
+                if (appsScroll.HorizontalScrollBarVisibility != ScrollBarVisibility.Hidden) return;
+                appsScroll.ScrollToHorizontalOffset(appsScroll.HorizontalOffset - e.Delta * 0.5);
+                e.Handled = true;
+            };
+            var dockContent = new Grid();
+            dockContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            dockContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            dockContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            if (dockLeftEl != null)
+            {
+                var leftPart = Stack(dockLeftEl, Divider());
+                Grid.SetColumn(leftPart, 0);
+                dockContent.Children.Add(leftPart);
+            }
+            Grid.SetColumn(appsScroll, 1);
+            dockContent.Children.Add(appsScroll);
+            if (dockRight != null)
+            {
+                var rightPart = Stack(Divider(), dockRight);
+                Grid.SetColumn(rightPart, 2);
+                dockContent.Children.Add(rightPart);
+            }
+            AddSurface(BarSurface.Anchor.Center, h, Island(dockContent));
+
+            _reservation.AutoHide = _settings.AutoHideTaskbar;
+            _reservation.Reserve(TaskbarEdge.Top, statusH);
+            _dockReservation.AutoHide = _settings.AutoHideTaskbar || _settings.AutoHideDock || _settings.OverlayDock;
+            _dockReservation.Reserve(TaskbarEdge.Bottom, h + across * 2);
+            UpdateActiveAppTitle();
+        }
+        else if (!Floating)
+        {
+            ClearZoneOverlay();
+            _dockReservation.Remove();
+            _activeAppTitle = null;
             // ---- 帯型: 1 枚のウィンドウを 3 つの領域（始まり・中央・終わり）に分ける ----
             var grid = new Grid();
             _bandGrid = grid;
@@ -404,6 +532,9 @@ public sealed partial class TaskbarController : IDisposable
         }
         else
         {
+            ClearZoneOverlay();
+            _dockReservation.Remove();
+            _activeAppTitle = null;
             // ---- アイランド型: 島ごとに別ウィンドウ ----
             var appsAnchor = _settings.TaskbarAlignment == TaskbarAlignment.Center ? BarSurface.Anchor.Center : BarSurface.Anchor.Left;
             if (_settings.TaskbarAlignment == TaskbarAlignment.AllCenter)
@@ -496,7 +627,9 @@ public sealed partial class TaskbarController : IDisposable
     {
         // 島の両端に少し余白を取り、右クリック（タスク マネージャー等）できる場所を確保する。
         // ピル型（両端が半円）のときは、端のウィジェットカードの角が丸みに切り抜かれないよう余白を広げる
-        double pad = _settings.TaskbarPill ? Math.Max(14, Math.Round(_settings.TaskbarHeight * 0.34)) : 8;
+        double pad = DockMode
+            ? (_settings.TaskbarPill ? Math.Max(18, Math.Round(_settings.TaskbarHeight * 0.42)) : 16)
+            : (_settings.TaskbarPill ? Math.Max(14, Math.Round(_settings.TaskbarHeight * 0.34)) : 8);
         if (Vertical)
         {
             content.HorizontalAlignment = HorizontalAlignment.Center;
@@ -532,8 +665,8 @@ public sealed partial class TaskbarController : IDisposable
             // 新しい版が見つかっている間は、ここからもダウンロード ページを開ける
             if (UpdateCheck.Available is { } release)
                 items.Add(new("\uE896", L.F("新しい版 {0} のダウンロード ページを開く", release.Version), () => OpenPath(release.Url)));
-            var popup = Flyout.Show(s, items, FlyoutPlacement);
-            FluentSurface.PlaceAligned(popup, s, Edge, _settings.BarMenuAlign, at: e.GetPosition(s));
+            var popup = Flyout.Show(s, items, FlyoutPlacementFor(s));
+            FluentSurface.PlaceAligned(popup, s, EdgeFor(s), _settings.BarMenuAlign, at: e.GetPosition(s));
         };
         s.ContentSizeChanged += Arrange;
         s.ContentRendered += (_, _) => FirstDrawn?.Invoke();
@@ -559,11 +692,11 @@ public sealed partial class TaskbarController : IDisposable
     /// 画面の端の外へはみ出した分（見えない部分）だけ、中身を内側へ寄せて、見える範囲の真ん中にボタンが来るようにする
     /// （はみ出した分、窓が長くなるので、そのままだと中身が画面の端の側へずれて、上下の余白が不揃いに見える）。
     /// </summary>
-    private void ApplyBleedMargin(int bleedPx, double scale)
+    private void ApplyBleedMargin(int bleedPx, double scale, TaskbarEdge? edgeOverride = null)
     {
         if (_bandGrid == null) return;
         double d = scale > 0 ? bleedPx / scale : 0;
-        _bandGrid.Margin = Edge switch
+        _bandGrid.Margin = (edgeOverride ?? Edge) switch
         {
             TaskbarEdge.Top => new Thickness(0, d, 0, 0),
             TaskbarEdge.Left => new Thickness(d, 0, 0, 0),
@@ -572,8 +705,9 @@ public sealed partial class TaskbarController : IDisposable
         };
     }
 
-    private (int x, int y, int w, int h) FlushRect(Win32.RECT r, double scale)
+    private (int x, int y, int w, int h) FlushRect(Win32.RECT r, double scale, TaskbarEdge? edgeOverride = null)
     {
+        var edge = edgeOverride ?? Edge;
         // 設定の「画面端の位置調整」（マイナスの値）の分だけ、端の外へはみ出させる。標準（0）ははみ出さない
         int bleed = Math.Max(0, (int)Math.Round(-_settings.TaskbarEdgeOffset * scale));
         var mon = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(m =>
@@ -587,7 +721,7 @@ public sealed partial class TaskbarController : IDisposable
                 if (o.DeviceName == mon.DeviceName) continue;
                 var ob = o.Bounds;
                 bool overlapX = ob.Left < b.Right && ob.Right > b.Left, overlapY = ob.Top < b.Bottom && ob.Bottom > b.Top;
-                neighbor |= Edge switch
+                neighbor |= edge switch
                 {
                     TaskbarEdge.Top => overlapX && ob.Bottom <= b.Top && ob.Bottom >= b.Top - 8,
                     TaskbarEdge.Left => overlapY && ob.Right <= b.Left && ob.Right >= b.Left - 8,
@@ -597,8 +731,8 @@ public sealed partial class TaskbarController : IDisposable
             }
         }
         if (neighbor) bleed = 0;
-        ApplyBleedMargin(bleed, scale);
-        return Edge switch
+        ApplyBleedMargin(bleed, scale, edge);
+        return edge switch
         {
             TaskbarEdge.Top => (r.Left, r.Top - bleed, r.Width, r.Height + bleed),
             TaskbarEdge.Left => (r.Left - bleed, r.Top, r.Width + bleed, r.Height),
@@ -621,20 +755,22 @@ public sealed partial class TaskbarController : IDisposable
         foreach (var s in _surfaces)
         {
             if (!s.IsLoaded) continue;
+            var barR = DockMode && s.Placement != BarSurface.Anchor.Fill ? _dockReservation.Rect : r;
+            var barEdge = DockMode ? (s.Placement == BarSurface.Anchor.Fill ? TaskbarEdge.Top : TaskbarEdge.Bottom) : Edge;
             int across = (int)Math.Round(acrossDip * s.Scale), along = (int)Math.Round(alongDip * s.Scale);
-            int thick = (int)Math.Round(_settings.TaskbarHeight * s.Scale); // バーの太さ（横のバーなら高さ、縦のバーなら幅）
+            int thick = (int)Math.Round((DockMode && s.Placement == BarSurface.Anchor.Fill ? Math.Clamp(_settings.StatusBarHeight, 24, 44) : _settings.TaskbarHeight) * s.Scale); // バーの太さ（横のバーなら高さ、縦のバーなら幅）
             if (s.Placement == BarSurface.Anchor.Fill)
             {
-                if (across > 0 || along > 0) ApplyBleedMargin(0, 1); // 浮かせた帯は、はみ出さない
+                if (!DockMode && (across > 0 || along > 0)) ApplyBleedMargin(0, 1); // 浮かせた帯は、はみ出さない
                 // 帯型: 余白 0 なら画面端に密着（Windows はこの場合角を丸めない）、余白があれば離して角丸にする
                 if (Vertical)
                 {
-                    int x = Edge == TaskbarEdge.Left ? r.Left + across : r.Right - across - thick;
-                    if (across <= 0 && along <= 0) { var f = FlushRect(r, s.Scale); s.MoveTo(f.x, f.y, f.w, f.h, bottomMost); }
-                    else s.MoveTo(x, r.Top + along, thick, r.Height - along * 2, bottomMost);
+                    int x = barEdge == TaskbarEdge.Left ? barR.Left + across : barR.Right - across - thick;
+                    if (across <= 0 && along <= 0) { var f = FlushRect(barR, s.Scale, barEdge); s.MoveTo(f.x, f.y, f.w, f.h, bottomMost); }
+                    else s.MoveTo(x, barR.Top + along, thick, barR.Height - along * 2, bottomMost);
                 }
-                else if (across <= 0 && along <= 0) { var f = FlushRect(r, s.Scale); s.MoveTo(f.x, f.y, f.w, f.h, bottomMost); }
-                else s.MoveTo(r.Left + along, IsTop ? r.Top + across : r.Bottom - across - thick, r.Width - along * 2, thick, bottomMost);
+                else if (DockMode || (across <= 0 && along <= 0)) { var f = FlushRect(barR, s.Scale, barEdge); s.MoveTo(f.x, f.y, f.w, f.h, bottomMost); }
+                else s.MoveTo(barR.Left + along, barEdge == TaskbarEdge.Top ? barR.Top + across : barR.Bottom - across - thick, barR.Width - along * 2, thick, bottomMost);
                 continue;
             }
             int gapPx = (int)Math.Round(8 * s.Scale);
@@ -644,8 +780,8 @@ public sealed partial class TaskbarController : IDisposable
             int vw = VisW(s), vh = VisH(s);
             if (Vertical)
             {
-                int start0 = r.Top + along, end0 = r.Bottom - along;
-                int x = Edge == TaskbarEdge.Left ? r.Left + across : r.Right - across - vw;
+                int start0 = barR.Top + along, end0 = barR.Bottom - along;
+                int x = barEdge == TaskbarEdge.Left ? barR.Left + across : barR.Right - across - vw;
                 int y;
                 if (s.Placement == BarSurface.Anchor.Left)
                 {
@@ -664,15 +800,15 @@ public sealed partial class TaskbarController : IDisposable
                     int avail = Math.Max(48, maxEndY - minY);
                     double limit = Math.Max(48, Math.Floor(avail / s.Scale)) + s.Inset * 2;
                     if (Math.Abs(s.MaxHeight - limit) > 1) s.MaxHeight = limit;
-                    int ideal = r.Top + (r.Height - vh) / 2;
+                    int ideal = barR.Top + (barR.Height - vh) / 2;
                     y = vh <= avail ? Math.Clamp(ideal, minY, maxEndY - vh) : minY;
                 }
                 s.MoveTo(x - insetPx, y - insetPx, bottomMost: bottomMost);
             }
             else
             {
-                int start0 = r.Left + along, end0 = r.Right - along;
-                int y = IsTop ? r.Top + across : r.Bottom - across - vh;
+                int start0 = barR.Left + along, end0 = barR.Right - along;
+                int y = barEdge == TaskbarEdge.Top ? barR.Top + across : barR.Bottom - across - vh;
                 int x;
                 if (s.Placement == BarSurface.Anchor.Left)
                 {
@@ -691,7 +827,7 @@ public sealed partial class TaskbarController : IDisposable
                     int avail = Math.Max(48, maxEndX - minX);
                     double limit = Math.Max(48, Math.Floor(avail / s.Scale)) + s.Inset * 2;
                     if (Math.Abs(s.MaxWidth - limit) > 1) s.MaxWidth = limit;
-                    int ideal = r.Left + (r.Width - vw) / 2;
+                    int ideal = barR.Left + (barR.Width - vw) / 2;
                     x = vw <= avail ? Math.Clamp(ideal, minX, maxEndX - vw) : minX;
                 }
                 s.MoveTo(x - insetPx, y - insetPx, bottomMost: bottomMost);
@@ -726,10 +862,13 @@ public sealed partial class TaskbarController : IDisposable
     // ------------------------------------------------------------------
     // スタート / 検索 / タスクビュー
 
-    private StackPanel StartGroup(Theme t)
+    private StackPanel StartGroup(Theme t, double? tileHOverride = null)
     {
+        double th = tileHOverride ?? TileSize.Height;
+        double tw = Vertical ? TileSize.Width : Math.Max(th, IconSz + 16);
+        double logoSz = tileHOverride is double oh ? Math.Round(Math.Clamp(oh * 0.58, 12, 20)) : Math.Round(IconSz * 0.75);
         var p = new StackPanel { Orientation = Flow, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        var start = new Tile { Width = TileSize.Width, Height = TileSize.Height, Margin = Gap, Child = UiKit.StartLogo(Math.Round(IconSz * 0.75), t.AccentBrush), ToolTip = L.T("スタート") };
+        var start = new Tile { Width = tw, Height = th, Margin = Gap, Child = UiKit.StartLogo(logoSz, t.AccentBrush), ToolTip = L.T("スタート") };
         start.Click += x => { TakeForeground(x); StartClicked?.Invoke(); };
         start.RightClick += x => ShowIconMenu(x, new[]
         {
@@ -746,7 +885,22 @@ public sealed partial class TaskbarController : IDisposable
         return p;
     }
 
+    private TaskbarEdge EdgeFor(DependencyObject? d)
+    {
+        if (!DockMode || d == null) return Edge;
+        var w = d as BarSurface ?? Window.GetWindow(d) as BarSurface;
+        return w?.Placement == BarSurface.Anchor.Fill ? TaskbarEdge.Top : TaskbarEdge.Bottom;
+    }
+
     /// <summary>メニューやポップアップをボタンのどちら側に出すか（バーのある端の反対側。画面の内側）。</summary>
+    private PlacementMode FlyoutPlacementFor(DependencyObject? d) => EdgeFor(d) switch
+    {
+        TaskbarEdge.Top => PlacementMode.Bottom,
+        TaskbarEdge.Left => PlacementMode.Right,
+        TaskbarEdge.Right => PlacementMode.Left,
+        _ => PlacementMode.Top,
+    };
+
     private PlacementMode FlyoutPlacement => Edge switch
     {
         TaskbarEdge.Top => PlacementMode.Bottom,
@@ -778,8 +932,65 @@ public sealed partial class TaskbarController : IDisposable
             Win32.SetWindowPos(s.Handle, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
     }
 
+    private void OnForegroundChanged()
+    {
+        ImeMayHaveChanged();
+        UpdateActiveAppTitle();
+    }
+
+    private void UpdateActiveAppTitle()
+    {
+        if (_activeAppTitle == null || _disposed) return;
+        try
+        {
+            var fg = Win32.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return;
+            Win32.GetWindowThreadProcessId(fg, out var pid);
+            if (pid == (uint)Environment.ProcessId) return;
+            string name = "";
+            try
+            {
+                using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
+                if (!proc.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
+                {
+                    name = proc.MainModule?.FileVersionInfo.FileDescription ?? "";
+                    if (string.IsNullOrWhiteSpace(name)) name = proc.ProcessName;
+                }
+            }
+            catch { }
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                var w = _shell.Tasks?.GroupedWindows?.Cast<ApplicationWindow>().FirstOrDefault(x => x.Handle == fg);
+                name = w?.Title ?? "";
+            }
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                var sb = new System.Text.StringBuilder(128);
+                if (Win32.GetWindowText(fg, sb, sb.Capacity) > 0) name = sb.ToString();
+            }
+            if (name is "explorer" or "Windows Explorer") name = "Explorer";
+            _activeAppTitle.Text = name;
+        }
+        catch { }
+    }
+
     /// <summary>explorer 再起動時など、作業領域の予約をやり直す。</summary>
-    public void Reapply() { _reservation.AutoHide = _settings.AutoHideTaskbar; _reservation.Reserve(Edge, _settings.TaskbarHeight + Margins.across * 2); }
+    public void Reapply()
+    {
+        if (DockMode)
+        {
+            double statusH = Math.Clamp(_settings.StatusBarHeight, 24, 44);
+            _reservation.AutoHide = _settings.AutoHideTaskbar;
+            _reservation.Reserve(TaskbarEdge.Top, statusH);
+            _dockReservation.AutoHide = _settings.AutoHideTaskbar || _settings.AutoHideDock || _settings.OverlayDock;
+            _dockReservation.Reserve(TaskbarEdge.Bottom, _settings.TaskbarHeight + Margins.across * 2);
+        }
+        else
+        {
+            _reservation.AutoHide = _settings.AutoHideTaskbar;
+            _reservation.Reserve(Edge, _settings.TaskbarHeight + Margins.across * 2);
+        }
+    }
 
     public void Dispose()
     {
@@ -815,6 +1026,7 @@ public sealed partial class TaskbarController : IDisposable
         CloseOpenFolder();
         foreach (var s in _surfaces) s.Close();
         _surfaces.Clear();
+        _dockReservation.Dispose();
         _reservation.Dispose();
     }
 }

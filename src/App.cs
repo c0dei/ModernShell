@@ -400,7 +400,7 @@ public static class Program
     private static (Win32.RECT bar, TaskbarEdge edge, bool center)? StartAnchor()
     {
         if (_taskbar != null)
-            return (_taskbar.BarRect, _taskbar.Edge, StartCentered(_taskbar.StartCentered));
+            return (_taskbar.StartBarRect, _taskbar.StartEdge, StartCentered(_taskbar.StartCentered));
 
         if (NativeTaskbar.GetTaskbarRect() is not { } r) return null;
         bool center = true;

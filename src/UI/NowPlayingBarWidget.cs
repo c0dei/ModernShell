@@ -24,6 +24,8 @@ public sealed class NowPlayingBarWidget : BarWidget
     public override string Id => "nowplaying";
 
     private Border? _cover, _fill, _underline, _playBtn, _film, _tintLayer;
+    private System.Windows.Shapes.Path? _ringArc;
+    private double _ringSize;
     private TextBlock? _playGlyph;
     private Border[]? _bars;
     // 波線の再生位置（Line のときは使わない）
@@ -115,34 +117,47 @@ public sealed class NowPlayingBarWidget : BarWidget
     protected override FrameworkElement BuildContent()
     {
         var s = Settings.Current ?? new Settings();
-        bool compact = Vertical || s.NowPlayingStyle != NowPlayingStyle.Standard;
-        bool overlay = compact || s.NowPlayingWavePlacement == NowPlayingWavePlacement.Overlay;
+        var style = Vertical ? NowPlayingStyle.Compact : s.NowPlayingStyle;
+        bool isStandard = style == NowPlayingStyle.Standard;
+        bool isSlim = style == NowPlayingStyle.Slim;
+        bool isRing = style == NowPlayingStyle.Ring;
+        bool compact = style is NowPlayingStyle.Compact or NowPlayingStyle.Ring;
+        bool overlay = style == NowPlayingStyle.Compact || s.NowPlayingWavePlacement == NowPlayingWavePlacement.Overlay;
         bool tiny = !Vertical && TileH < 28;               // 低いバー（24px 相当）: サムネイルと 1 行の曲名と再生位置だけ。操作はホバーで出す
-        bool wave = s.NowPlayingWave && !(tiny && !compact);
+        bool wave = s.NowPlayingWave && !isRing;
         _showThumb = s.NowPlayingThumbnail;
-        _showProgress = s.NowPlayingProgress;
+        _showProgress = s.NowPlayingProgress || isRing;
         var tc = T.Text is SolidColorBrush sb ? sb.Color : Colors.White;
         var track = new SolidColorBrush(Color.FromArgb(60, tc.R, tc.G, tc.B));
 
         // バーの高さに合わせる。低いバーでは、下線の分の余白をとり、サムネイルを小さくし、曲名とアーティストを 1 行にする
-        bool underline = !Vertical && _showProgress;
+        bool underline = !Vertical && _showProgress && !isRing;
         bool isWaveProgress = underline && s.NowPlayingProgressStyle == NowPlayingProgressStyle.Wave;
         double lineH = TileH < 40 ? 2 : 3;                  // 直線の太さ
         // 波線の高さ: 6px を下限、7px を上限にしてテキストと重ならない余白を確保する
         double waveH = TileH < 40 ? 6 : 7;
         double reserve = underline ? (isWaveProgress ? waveH + 1 : lineH + 2) : 0; // 下線のために、中身の下に空ける高さ
         double room = Vertical ? 0 : Math.Max(18, TileH - reserve);       // 中身に使える高さ
-        _singleLine = !Vertical && TileH < 32;              // デザインの 32px 以上（バー高さの設定 38px 以上）は 2 行。それより低いと 1 行
+        _singleLine = isSlim || (!Vertical && TileH < 32);                // スリム表示や低いバーは 1 行
 
-        // サムネイル（読めるまで・無いときは音符）。標準の形は、下線の上の余白に収まる正方形。波形は、その中（下寄り）に重ねる
+        // サムネイル（読めるまで・無いときは音符）。Ring のときは丸型＋外周に再生位置リング
         FrameworkElement lead;
         double coverSize;       // サムネイルの大きさ（波形の棒の高さの目安）
         Grid coverHost;
+        _ringArc = null;
         {
             double cs = Vertical ? Math.Min(32, Math.Max(24, TileH - 12)) : Math.Clamp(Math.Round(room * 0.84), 18, 30);
             coverSize = cs;
-            _cover = new Border { Width = cs, Height = cs, CornerRadius = T.Corner(cs < 28 ? 4 : 6), Background = T.Hover, Child = Note(), ClipToBounds = true };
+            double innerCs = isRing ? Math.Max(14, cs - 4) : cs;
+            _cover = new Border { Width = innerCs, Height = innerCs, CornerRadius = isRing ? new CornerRadius(innerCs / 2) : T.Corner(cs < 28 ? 4 : 6), Background = T.Hover, Child = Note(), ClipToBounds = true };
             coverHost = new Grid { Width = cs, Height = cs, VerticalAlignment = VerticalAlignment.Center };
+            if (isRing)
+            {
+                _ringSize = cs;
+                coverHost.Children.Add(new System.Windows.Shapes.Ellipse { Stroke = track, StrokeThickness = 2, Width = cs - 2, Height = cs - 2 });
+                _ringArc = new System.Windows.Shapes.Path { Stroke = T.AccentBrush, StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+                coverHost.Children.Add(_ringArc);
+            }
             coverHost.Children.Add(_cover);
             lead = coverHost;
         }
@@ -157,15 +172,16 @@ public sealed class NowPlayingBarWidget : BarWidget
 
         double pb = Vertical ? Math.Clamp(coverSize - 4, 20, 28) : Math.Clamp(Math.Round(room * 0.84), 18, 30); // 再生ボタンの直径
         bool waveRight = wave && !overlay;
-        if (!compact)
+        if (isStandard || isSlim)
         {
             bool compact2 = !_singleLine && TileH < 40; // 2 行で高さに余裕がないときは、少し小さく
-            // 幅は 250px 固定: 左右の余白 12・サムネイル・余白 10 ×2・再生ボタン（・右端の波形）を引いた残りが文字の幅
-            double textW = Math.Max(40, FixedWidth - 12 - coverSize - 20 - pb - (waveRight ? 23 : 0));
+            double textW = isSlim
+                ? Math.Clamp(s.NowPlayingTextWidth * 0.55, 80, 145)
+                : Math.Max(40, FixedWidth - 12 - coverSize - 20 - pb - (waveRight ? 23 : 0));
             _title = new Marquee(textW, _singleLine ? 12 : compact2 ? 11.5 : 12.5, T.Text, FontWeights.Medium, s.NowPlayingScroll);
             _artist = new Marquee(textW, compact2 ? 9.5 : 10.5, T.TextSecondary, FontWeights.Normal, false); // アーティストはスクロールせず、入りきらなければ「…」
             if (!_singleLine) _artist.Margin = new Thickness(0, -1, 0, 0);
-            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(isSlim ? 8 : 10, 0, 0, 0) };
             text.Children.Add(_title);
             if (!_singleLine) text.Children.Add(_artist);
             row.Children.Add(text);
@@ -227,7 +243,7 @@ public sealed class NowPlayingBarWidget : BarWidget
         _tintLayer = new Border { CornerRadius = T.Corner(6), IsHitTestVisible = false, Background = Brushes.Transparent };
         root.Children.Add(_tintLayer);
         root.Children.Add(row);
-        if (tiny && !compact && _playBtn != null) // 低いバーでは、再生ボタンをふだんは隠し、マウスを載せたときだけ出す
+        if (((tiny && !compact) || isSlim) && _playBtn != null) // 低いバーやスリム表示では、再生ボタンをふだんは隠し、マウスを載せたときだけ出す
         {
             var pbtn = _playBtn;
             pbtn.Visibility = Visibility.Collapsed;
@@ -350,24 +366,28 @@ public sealed class NowPlayingBarWidget : BarWidget
             Subscribe(_session);
             string title = "", artist = "";
             bool playing = false;
-            if (_session != null)
+            var session = _session;
+            if (session != null)
             {
-                var props = await _session.TryGetMediaPropertiesAsync();
+                var props = await session.TryGetMediaPropertiesAsync();
                 title = props?.Title ?? "";
                 artist = props?.Artist ?? "";
-                playing = MediaControl.IsPlaying(_session);
-                var tl = _session.GetTimelineProperties();
+                playing = MediaControl.IsPlaying(session);
+                var tl = session.GetTimelineProperties();
                 string key = title + "|" + artist;
-                // ブラウザーで再生位置をドラッグ（シーク）している間などは、長さが一時的に 0 で報告される。
-                // 同じ曲で、直前まで長さが取れていたなら、その値を保ち、位置は経過時間で進め続ける（グレーの状態にしない）
-                if (MediaControl.HasNoDuration(tl.StartTime, tl.EndTime) && key == _goodKey && _goodKey.Length > 1)
+                if (tl != null)
                 {
-                    // _start/_end/_pos0/_posAt は更新しない
-                }
-                else
-                {
-                    _start = tl.StartTime; _end = tl.EndTime; _pos0 = tl.Position; _posAt = tl.LastUpdatedTime;
-                    if (!MediaControl.HasNoDuration(_start, _end)) _goodKey = key; else if (key != _goodKey) _goodKey = "";
+                    // ブラウザーで再生位置をドラッグ（シーク）している間などは、長さが一時的に 0 で報告される。
+                    // 同じ曲で、直前まで長さが取れていたなら、その値を保ち、位置は経過時間で進め続ける（グレーの状態にしない）
+                    if (MediaControl.HasNoDuration(tl.StartTime, tl.EndTime) && key == _goodKey && _goodKey.Length > 1)
+                    {
+                        // _start/_end/_pos0/_posAt は更新しない
+                    }
+                    else
+                    {
+                        _start = tl.StartTime; _end = tl.EndTime; _pos0 = tl.Position; _posAt = tl.LastUpdatedTime;
+                        if (!MediaControl.HasNoDuration(_start, _end)) _goodKey = key; else if (key != _goodKey) _goodKey = "";
+                    }
                 }
                 if (props != null)
                 {
@@ -496,6 +516,18 @@ public sealed class NowPlayingBarWidget : BarWidget
             if (_dot != null) _dot.Visibility = f.HasValue ? Visibility.Visible : Visibility.Collapsed;
             if (f.HasValue) PlaceDot();
         }
+        if (_ringArc != null && _ringSize > 0)
+        {
+            if (f is { } rf && rf > 0.005)
+            {
+                double r = (_ringSize - 2) / 2, c = _ringSize / 2, a = Math.Min(359.9, rf * 360) * Math.PI / 180;
+                var fig = new PathFigure { StartPoint = new Point(c, c - r) };
+                fig.Segments.Add(new ArcSegment(new Point(c + r * Math.Sin(a), c - r * Math.Cos(a)), new Size(r, r), 0, a > Math.PI, SweepDirection.Clockwise, true));
+                _ringArc.Data = new PathGeometry(new[] { fig });
+                _ringArc.Visibility = Visibility.Visible;
+            }
+            else _ringArc.Visibility = Visibility.Collapsed;
+        }
         if (_underline != null && _fill != null)
         {
             _underline.Visibility = show && (!_playing || _waveHost == null) ? Visibility.Visible : Visibility.Collapsed;
@@ -596,7 +628,13 @@ public sealed class NowPlayingBarWidget : BarWidget
         var s = Settings.Current ?? new Settings();
         return new[]
         {
-            WidgetSettingsMenu.Choice("", L.T("表示の形"), s.NowPlayingStyle, new[] { (NowPlayingStyle.Standard, L.T("標準")), (NowPlayingStyle.Compact, L.T("コンパクト")) }, (c, v) => c.NowPlayingStyle = v),
+            WidgetSettingsMenu.Choice("", L.T("表示の形"), s.NowPlayingStyle, new[]
+            {
+                (NowPlayingStyle.Standard, L.T("標準")),
+                (NowPlayingStyle.Slim, L.T("スリム（曲名のみ）")),
+                (NowPlayingStyle.Ring, L.T("リング")),
+                (NowPlayingStyle.Compact, L.T("アイコンのみ（再生ボタン付き）")),
+            }, (c, v) => c.NowPlayingStyle = v),
             WidgetSettingsMenu.Toggle(L.T("曲名をスクロール"), s.NowPlayingScroll, (c, v) => c.NowPlayingScroll = v),
             WidgetSettingsMenu.Toggle(L.T("サムネイルを表示"), s.NowPlayingThumbnail, (c, v) => c.NowPlayingThumbnail = v),
             WidgetSettingsMenu.Toggle(L.T("再生中の波形"), s.NowPlayingWave, (c, v) => c.NowPlayingWave = v),

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Threading;
 using ModernShell.Core;
@@ -22,7 +23,9 @@ public sealed partial class TaskbarController
     /// <summary>スタートメニューなど、開いている間はバーを隠したくないものがあるか（App から設定）。</summary>
     public Func<bool>? KeepBarVisible { get; set; }
 
-    private bool AutoHideActive => _settings.AutoHideTaskbar && _settings.UseCustomTaskbar;
+    private bool AutoHideActive => (_settings.AutoHideTaskbar || (DockMode && _settings.AutoHideDock)) && _settings.UseCustomTaskbar;
+    private bool DockOnlyAutoHide => DockMode && _settings.AutoHideDock && !_settings.AutoHideTaskbar;
+    private IEnumerable<BarSurface> AutoHideSurfaces() => DockOnlyAutoHide ? _surfaces.Where(s => s.Placement != BarSurface.Anchor.Fill) : _surfaces;
 
     private void StartAutoHide()
     {
@@ -48,10 +51,11 @@ public sealed partial class TaskbarController
 
     private (int dx, int dy) FullOffset()
     {
-        var r = _reservation.Rect;
+        var r = DockOnlyAutoHide ? _dockReservation.Rect : _reservation.Rect;
+        var edge = DockOnlyAutoHide ? TaskbarEdge.Bottom : Edge;
         int span = Vertical ? r.Width : r.Height;
         int away = span + (int)Math.Round(Margins.across * (_surfaces.FirstOrDefault()?.Scale ?? 1)) + 2;
-        return Edge switch
+        return edge switch
         {
             TaskbarEdge.Top => (0, -away),
             TaskbarEdge.Left => (-away, 0),
@@ -62,9 +66,10 @@ public sealed partial class TaskbarController
 
     private bool CursorAtEdge(Win32.POINT p)
     {
-        var r = _reservation.Rect;
+        var r = DockOnlyAutoHide ? _dockReservation.Rect : _reservation.Rect;
+        var edge = DockOnlyAutoHide ? TaskbarEdge.Bottom : Edge;
         const int band = 1;
-        return Edge switch
+        return edge switch
         {
             TaskbarEdge.Top => p.Y <= r.Top + band && p.X >= r.Left && p.X <= r.Right,
             TaskbarEdge.Left => p.X <= r.Left + band && p.Y >= r.Top && p.Y <= r.Bottom,
@@ -75,7 +80,7 @@ public sealed partial class TaskbarController
 
     private bool CursorOverBar(Win32.POINT p)
     {
-        foreach (var s in _surfaces)
+        foreach (var s in AutoHideSurfaces())
         {
             if (!Win32.GetWindowRect(s.Handle, out var wr)) continue;
             const int slop = 6;
@@ -107,7 +112,7 @@ public sealed partial class TaskbarController
         _barHidden = false;
         _leftBarAt = DateTime.Now;
         var (dx, dy) = FullOffset();
-        foreach (var s in _surfaces) { s.OffsetX = dx; s.OffsetY = dy; s.ShowBar(); }
+        foreach (var s in AutoHideSurfaces()) { s.OffsetX = dx; s.OffsetY = dy; s.ShowBar(); }
         Slide(showing: true);
     }
 
@@ -131,7 +136,7 @@ public sealed partial class TaskbarController
             double t = Math.Min(1.0, _animStep / (double)steps);
             double eased = 1 - Math.Pow(1 - t, 3);
             double k = _animShowing ? 1 - eased : eased; // 1 = 完全に隠れた位置
-            foreach (var s in _surfaces)
+            foreach (var s in AutoHideSurfaces())
             {
                 s.OffsetX = (int)Math.Round(dx * k);
                 s.OffsetY = (int)Math.Round(dy * k);
@@ -140,7 +145,7 @@ public sealed partial class TaskbarController
             if (t >= 1.0)
             {
                 _autoHideAnim?.Stop();
-                if (!_animShowing) { foreach (var s in _surfaces) s.HideBar(); ShowHairlineSoon(); }
+                if (!_animShowing) { foreach (var s in AutoHideSurfaces()) s.HideBar(); ShowHairlineSoon(); }
             }
         }, _dispatcher);
         _autoHideAnim.Start();

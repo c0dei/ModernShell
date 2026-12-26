@@ -171,6 +171,14 @@ public sealed partial class TaskbarController
                 reorder.Add(tile);
             }
         }
+        if (DockMode && slots.Count > 0 && running.Count > 0)
+        {
+            _apps.Children.Add(new Border
+            {
+                Width = 1, Height = TileH * 0.55, Background = Theme.Current.Divider,
+                Margin = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
         foreach (var g in running)
         {
             var tile = AppButton(g);
@@ -540,8 +548,8 @@ public sealed partial class TaskbarController
 
     private System.Windows.Controls.Primitives.Popup ShowIconMenuPopup(UIElement target, IEnumerable<MenuItemSpec> items, MenuAlign? align = null)
     {
-        var popup = Flyout.Show(target, items, FlyoutPlacement);
-        if (target is FrameworkElement anchor) FluentSurface.PlaceAligned(popup, anchor, Edge, align ?? _settings.IconMenuAlign);
+        var popup = Flyout.Show(target, items, FlyoutPlacementFor(target));
+        if (target is FrameworkElement anchor) FluentSurface.PlaceAligned(popup, anchor, EdgeFor(anchor), align ?? _settings.IconMenuAlign);
         return popup;
     }
 
